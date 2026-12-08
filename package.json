@@ -6,7 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint --no-error-on-unmatched-pattern src/ test/ algos/",
+    "lint": "eslint src/ test/ algos/",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

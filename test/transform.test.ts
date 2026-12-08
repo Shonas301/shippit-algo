@@ -1,0 +1,125 @@
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+import { transform } from "../src/transform";
+
+const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), "utf8");
+const quicksort = read("../algos/quicksort.ts");
+const avl = read("../algos/avl.ts");
+
+// runs instrumented code against a `$` that does nothing
+function runStub(code: string): Record<string, unknown> {
+  const js = ts.transpileModule(code, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const $ = {
+    at: () => undefined,
+    test: (_: unknown, v: unknown) => v,
+    enter: () => undefined,
+    exit: () => undefined,
+    anno: () => undefined,
+    slot: () => null,
+    range: () => null,
+    new: (cls: new (...a: unknown[]) => object, args: unknown[]) => new cls(...args),
+  };
+  const exports: Record<string, unknown> = {};
+  new Function("exports", "$", js)(exports, $);
+  return exports;
+}
+
+describe("transform: quicksort", () => {
+  const build = transform("quicksort", quicksort);
+
+  it("strips every directive from the display source", () => {
+    expect(build.display).not.toMatch(/@(action|step|fold|role|region)\b/);
+    expect(build.display.split("\n").length).toBe(quicksort.split("\n").length - 6);
+    expect(build.display).toContain("      i++\n");
+  });
+
+  it("finds the spans and the action", () => {
+    expect(build.spans.map((s) => [s.name, s.kind, s.params])).toEqual([
+      ["quicksort", "action", ["a", "lo", "hi"]],
+      ["partition", "call", ["a", "lo", "hi"]],
+    ]);
+    expect(build.actions).toEqual(["quicksort"]);
+  });
+
+  it("every range slices real code out of the display source", () => {
+    for (const r of build.ranges) expect(build.display.slice(r.start, r.end).trim()).not.toBe("");
+    const texts = build.ranges.map((r) => build.display.slice(r.start, r.end));
+    expect(texts).toContain("a[j] < pivot");
+    expect(texts).toContain("lo >= hi");
+    expect(texts).toContain("let j = lo");
+    expect(texts).toContain("j++");
+    expect(texts).toContain("[a[i], a[j]] = [a[j], a[i]]");
+  });
+
+  it("instruments functions, tests, folds, captions and annotations", () => {
+    expect(build.code).toContain("$.enter(0, { a, lo, hi }); try {");
+    expect(build.code).toContain("finally { $.exit(1); }");
+    expect(build.code).toMatch(/if \(\$\.test\(\$\.at\(\d+, \{ a, lo, hi \}\), lo >= hi\)\) \{ \$\.at\(\d+, \{ a, lo, hi \}\); return \}/);
+    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot, i, j \}, true\); i\+\+/);
+    expect(build.code).toContain("() => `${a[j]} < pivot ${pivot}?`");
+    expect(build.code).toContain('{ name: "smaller", get: () => $.range(a, lo, i, false) }');
+    expect(build.code).toContain('{ name: "pivot", get: () => $.slot(a, hi) }');
+    expect(build.code).toContain('{ name: "active", get: () => $.range(a, lo, hi, true) }');
+  });
+
+  it("never captures a local before its declaration", () => {
+    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi \}\); const pivot = a\[hi\]/);
+    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot \}\); let i = lo/);
+    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot, i \}\); for \(let j = lo/);
+  });
+
+  it("the instrumented module still sorts", () => {
+    const a = [5, 2, 9, 1, 5, 6];
+    (runStub(build.code).quicksort as (a: number[]) => void)(a);
+    expect(a).toEqual([1, 2, 5, 5, 6, 9]);
+  });
+
+  it("directives off: same display source and ranges, no folds, captions or annotations", () => {
+    const bare = transform("quicksort", quicksort, { directives: false });
+    expect(bare.display).toBe(build.display);
+    expect(bare.ranges).toEqual(build.ranges);
+    expect(bare.sourceHash).toBe(build.sourceHash);
+    expect(bare.actions).toEqual(["quicksort"]);
+    expect(bare.code).not.toContain("$.anno");
+    expect(bare.code).not.toContain(", true)");
+    expect(bare.code).not.toContain("() => `");
+  });
+});
+
+describe("transform: avl", () => {
+  const build = transform("avl", avl);
+
+  it("tracks the classes declared in the file", () => {
+    expect(build.classes).toEqual(["Node", "Tree"]);
+    expect(build.code).toContain("return $.new(Node, [key])");
+    expect(build.actions).toEqual(["insert"]);
+  });
+
+  it("wraps statements that are not in a block", () => {
+    expect(build.code).toMatch(/\{ \$\.at\(\d+, \{ node, key \}\); node\.left = insertAt\(node\.left, key\) \}/);
+    expect(build.code).toMatch(/else \{ \$\.at\(\d+, \{ node, key \}\); return node \}/);
+  });
+
+  it("the instrumented module still builds a balanced tree", () => {
+    type N = { key: number; left: N | null; right: N | null };
+    const mod = runStub(build.code) as { Tree: new () => { root: N | null }; insert: (t: unknown, k: number) => void };
+    const tree = new mod.Tree();
+    for (const k of [10, 20, 30]) mod.insert(tree, k);
+    expect(tree.root?.key).toBe(20);
+    expect(tree.root?.left?.key).toBe(10);
+    expect(tree.root?.right?.key).toBe(30);
+  });
+});
+
+describe("transform: errors", () => {
+  it("rejects what it can't instrument", () => {
+    expect(() => transform("x", "function f(a: number[]) {\n  for (const v of a) v\n}")).toThrow("ForOfStatement on line 2 is not in spike 1");
+  });
+
+  it("rejects a directive that attaches to nothing", () => {
+    expect(() => transform("x", "// @fold\nconst x = 1")).toThrow("attaches to nothing");
+  });
+});
