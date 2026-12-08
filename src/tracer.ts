@@ -349,14 +349,15 @@ export class Tracer {
         try {
           return def.get();
         } catch (err) {
-          // a thunk that names a local above its declaration throws; the annotation just isn't there yet.
+          // a thunk that names a local above its declaration throws; the annotation just isn't there yet
           // not rethrown; warned once per (def, annotation) so a real typo still surfaces
           if (!(err instanceof ReferenceError)) throw err;
           const k = `${live.inst.def}|${def.name}`;
           if (!this.warned.has(k)) {
             this.warned.add(k);
             const d = this.def(live.inst.def);
-            console.warn(`tracer: annotation ${def.name} on span ${d.name} (def ${d.id}) threw ReferenceError, treated as absent: ${err.message}`);
+            const where = `tracer: annotation ${def.name} on span ${d.name} (def ${d.id})`;
+            console.warn(`${where} threw ReferenceError, treated as absent: ${err.message}`);
           }
           return undefined;
         }

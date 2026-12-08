@@ -1,14 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Op, Trace } from "../src/contract";
 import { Session } from "../src/session";
 import { transform } from "../src/transform";
-import { QUICKSORT, REVERSE } from "./cases";
+import { muteExpectedWarn, QUICKSORT, REVERSE } from "./cases";
 
-// partition's `smaller` region names `i` above `let i`, so each tracer warns once. expected; any other warn still prints
-const warn = console.warn;
-vi.spyOn(console, "warn").mockImplementation((...a: unknown[]) => {
-  if (!String(a[0]).startsWith("tracer: annotation smaller on span partition")) warn(...a);
-});
+// partition's `smaller` warn is expected; see muteExpectedWarn
+muteExpectedWarn();
 
 function sort(values: number[], directives = true): Trace {
   const s = new Session(transform("quicksort", QUICKSORT, { directives }));

@@ -244,6 +244,50 @@ describe("tracer: annotations", () => {
     expect(msg).toContain("i is not defined");
   });
 
+  it("two annotations on one def each warn once", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    const early = () => {
+      throw new ReferenceError("i is not defined");
+    };
+    for (let n = 0; n < 2; n++) {
+      t.enter(0, {});
+      t.anno([
+        { name: "smaller", get: early },
+        { name: "larger", get: early },
+      ]);
+      t.at(1, {});
+      t.at(2, {});
+      t.exit(0);
+    }
+    t.finish();
+    expect(warn).toHaveBeenCalledTimes(2);
+    const msgs = warn.mock.calls.map((c) => String(c[0]));
+    expect(msgs.filter((m) => m.includes("annotation smaller"))).toHaveLength(1);
+    expect(msgs.filter((m) => m.includes("annotation larger"))).toHaveLength(1);
+  });
+
+  it("a thunk throwing anything but ReferenceError is rethrown, not warned", () => {
+    // own tracer: the throw escapes mid-step and leaves it unusable
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.anno([
+      {
+        name: "smaller",
+        get: () => {
+          throw new TypeError("boom");
+        },
+      },
+    ]);
+    expect(() => {
+      t.at(1, {});
+      t.at(2, {});
+      t.exit(0);
+    }).toThrow("boom");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("a region is re-evaluated as its locals move, and is absent before they exist", () => {
     const t = new Tracer(defs);
     const a = t.seq("a", [1, 2, 3]);

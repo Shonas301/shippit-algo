@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { vi } from "vitest";
 import type { Session } from "../src/session";
 
 export type Call = { action: string; args: unknown[] };
@@ -90,3 +91,14 @@ export const CASES: Case[] = [
   avlCase("seed 3, 30 keys under 50", ints(3, 30, 50)),
   seqCase("three-statement swap", REVERSE, "reverse", [1, 2, 3, 4, 5]),
 ];
+
+// partition's `smaller` region names `i` above `let i`, so each tracer warns once. expected; any other warn still prints
+const EXPECTED_HEAD = "tracer: annotation smaller on span partition ";
+const EXPECTED_TAIL = "threw ReferenceError, treated as absent: Cannot access 'i' before initialization";
+export function muteExpectedWarn(): void {
+  const warn = console.warn;
+  vi.spyOn(console, "warn").mockImplementation((...a: unknown[]) => {
+    const m = String(a[0]);
+    if (!(m.startsWith(EXPECTED_HEAD) && m.endsWith(EXPECTED_TAIL))) warn(...a);
+  });
+}
