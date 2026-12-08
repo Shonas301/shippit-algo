@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpanDef } from "../src/contract";
 import { Tracer } from "../src/tracer";
 
@@ -214,6 +214,36 @@ describe("tracer: nodes", () => {
 });
 
 describe("tracer: annotations", () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it("a thunk throwing ReferenceError warns once per (def, annotation), not per step or instance", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    const early = () => {
+      throw new ReferenceError("i is not defined");
+    };
+    for (let n = 0; n < 2; n++) {
+      t.enter(0, {});
+      t.anno([{ name: "smaller", get: early }]);
+      t.at(1, {});
+      t.at(2, {});
+      t.at(3, {});
+      t.exit(0);
+    }
+    t.finish();
+    expect(warn).toHaveBeenCalledTimes(1);
+    const msg = String(warn.mock.calls[0][0]);
+    expect(msg).toContain("outer");
+    expect(msg).toContain("smaller");
+    expect(msg).toContain("i is not defined");
+  });
+
   it("a region is re-evaluated as its locals move, and is absent before they exist", () => {
     const t = new Tracer(defs);
     const a = t.seq("a", [1, 2, 3]);

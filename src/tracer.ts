@@ -26,6 +26,7 @@ export class Tracer {
   private locs = new WeakMap<object, Loc>();
   private seqs = new Map<StructId, unknown[]>();
   private nodes = new Map<string, Record<string, unknown>>();
+  private warned = new Set<string>();
 
   constructor(
     private defs: SpanDef[],
@@ -348,9 +349,16 @@ export class Tracer {
         try {
           return def.get();
         } catch (err) {
-          // a thunk that names a local above its declaration throws; the annotation just isn't there yet
-          if (err instanceof ReferenceError) return undefined;
-          throw err;
+          // a thunk that names a local above its declaration throws; the annotation just isn't there yet.
+          // not rethrown; warned once per (def, annotation) so a real typo still surfaces
+          if (!(err instanceof ReferenceError)) throw err;
+          const k = `${live.inst.def}|${def.name}`;
+          if (!this.warned.has(k)) {
+            this.warned.add(k);
+            const d = this.def(live.inst.def);
+            console.warn(`tracer: annotation ${def.name} on span ${d.name} (def ${d.id}) threw ReferenceError, treated as absent: ${err.message}`);
+          }
+          return undefined;
         }
       });
       if (v !== undefined) this.setIfChanged({ s: live.anno, k: def.name }, v);
