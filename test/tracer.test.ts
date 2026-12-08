@@ -1,0 +1,265 @@
+import { describe, expect, it } from "vitest";
+import type { SpanDef } from "../src/contract";
+import { Tracer } from "../src/tracer";
+
+const defs: SpanDef[] = [
+  { id: 0, name: "outer", kind: "action", range: 100, params: [] },
+  { id: 1, name: "inner", kind: "call", range: 101, params: [] },
+];
+
+describe("tracer: seq", () => {
+  it("a destructuring swap is one swap op", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    t.begin();
+    t.enter(0, { a });
+    t.at(1, { a });
+    [a[0], a[1]] = [a[1], a[0]];
+    t.exit(0);
+    t.finish();
+    expect(t.steps.map((s) => s.kind)).toEqual(["enter", "stmt", "exit"]);
+    expect(t.steps[1].ops).toEqual([{ o: "swap", a: { s: "a", k: 0 }, b: { s: "a", k: 1 } }]);
+    expect(t.steps[1].reads).toEqual([{ s: "a", k: 1 }, { s: "a", k: 0 }]);
+    expect(t.steps[1].writes).toEqual([{ s: "a", k: 0 }, { s: "a", k: 1 }]);
+    expect(t.real()).toEqual({ a: [3, 5] });
+  });
+
+  it("a copy is a set with its source", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    a[0] = a[1];
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([{ o: "set", at: { s: "a", k: 0 }, v: 3, was: 5, from: { s: "a", k: 1 } }]);
+  });
+
+  it("a write that changes nothing is a write with no op", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 5]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    [a[0], a[1]] = [a[1], a[0]];
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].writes.length).toBe(2);
+    expect(t.steps[1].ops).toEqual([]);
+  });
+
+  it("a three-statement swap is sets apart and a swap when folded", () => {
+    const run = (fold: boolean) => {
+      const t = new Tracer(defs);
+      const a = t.seq("a", [5, 3]);
+      t.begin();
+      t.enter(0, {});
+      t.at(1, {});
+      const tmp = a[0];
+      t.at(2, { tmp }, fold);
+      a[0] = a[1];
+      t.at(3, { tmp }, fold);
+      a[1] = tmp;
+      t.exit(0);
+      t.finish();
+      return t;
+    };
+    const apart = run(false).steps.flatMap((s) => s.ops).filter((o) => "at" in o && o.at.s === "a");
+    expect(apart.map((o) => o.o)).toEqual(["set", "set"]);
+    const folded = run(true).steps.flatMap((s) => s.ops).filter((o) => o.o === "swap");
+    expect(folded).toEqual([{ o: "swap", a: { s: "a", k: 0 }, b: { s: "a", k: 1 } }]);
+    expect(run(true).real()).toEqual(run(false).real());
+  });
+
+  it("growing a seq is loud", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [1]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    expect(() => a.push(2)).toThrow("not in spike 1");
+  });
+});
+
+describe("tracer: frames and spans", () => {
+  it("locals land on the step that changed them", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    const i = 4;
+    t.at(2, { i });
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([{ o: "set", at: { s: "frame0", k: "i" }, v: 4 }]);
+    expect(t.steps[3].ops).toEqual([{ o: "drop", s: "frame0", was: { shape: "vars", vals: { i: 4 } } }]);
+  });
+
+  it("a statement interrupted by a call is reopened after it", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(5, {});
+    t.enter(1, {});
+    t.at(6, {});
+    t.exit(1);
+    t.at(7, { p: 1 });
+    t.exit(0);
+    t.finish();
+    expect(t.steps.map((s) => [s.kind, s.at, s.span])).toEqual([
+      ["enter", 100, 0],
+      ["stmt", 5, 0],
+      ["enter", 101, 1],
+      ["stmt", 6, 1],
+      ["exit", 101, 1],
+      ["stmt", 5, 0],
+      ["stmt", 7, 0],
+      ["exit", 100, 0],
+    ]);
+    expect(t.steps[5].ops).toEqual([{ o: "set", at: { s: "frame0", k: "p" }, v: 1 }]);
+    expect(t.spans.map((s) => s.parent)).toEqual([null, 0]);
+  });
+
+  it("an empty reopened step is dropped", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(5, {});
+    t.enter(1, {});
+    t.exit(1);
+    t.at(7, {});
+    t.exit(0);
+    t.finish();
+    expect(t.steps.map((s) => [s.kind, s.at])).toEqual([
+      ["enter", 100],
+      ["stmt", 5],
+      ["enter", 101],
+      ["exit", 101],
+      ["stmt", 7],
+      ["exit", 100],
+    ]);
+  });
+
+  it("ticks never go backwards and exit steps get their own", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(5, {});
+    t.exit(0);
+    t.finish();
+    const ts = t.steps.map((s) => s.t);
+    expect(ts).toEqual([...ts].sort((x, y) => x - y));
+    expect(new Set(ts).size).toBe(ts.length);
+  });
+
+  it("a test records its result", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [1, 2]);
+    t.begin();
+    t.enter(0, {});
+    const r = t.test(t.at(1, {}), a[0] < a[1]);
+    t.exit(0);
+    t.finish();
+    expect(r).toBe(true);
+    expect(t.steps[1]).toMatchObject({ kind: "test", result: true, reads: [{ s: "a", k: 0 }, { s: "a", k: 1 }] });
+  });
+});
+
+describe("tracer: nodes", () => {
+  class Node {
+    next: Node | null = null;
+    constructor(public key: number) {}
+  }
+
+  it("a new node is an add, a link is a set of a ref", () => {
+    const t = new Tracer(defs, { audit: true });
+    const head = t.new(Node, [1]) as Node;
+    t.begin();
+    t.enter(0, { head });
+    t.at(1, { head });
+    const n = t.new(Node, [2]) as Node;
+    t.at(2, { head, n });
+    head.next = n;
+    t.exit(0);
+    t.finish();
+    // the step that made the node also gets the local that now points at it
+    expect(t.steps[1].ops).toEqual([
+      { o: "add", at: { s: "nodes", k: "n2" }, cls: "Node", v: { next: null, key: 2 } },
+      { o: "set", at: { s: "frame0", k: "n" }, v: { $ref: { s: "nodes", k: "n2" } } },
+    ]);
+    expect(t.steps[2].ops).toContainEqual({
+      o: "set",
+      at: { s: "nodes", k: "n1", f: "next" },
+      v: { $ref: { s: "nodes", k: "n2" } },
+      was: null,
+    });
+    expect(t.spans[0].scope).toEqual([{ s: "nodes", k: "n1" }]);
+    expect(t.audits.length).toBe(t.steps.length);
+    expect(head.next).toBe(n);
+  });
+
+  it("rewriting the same ref is a write with no op", () => {
+    const t = new Tracer(defs);
+    const head = t.new(Node, [1]) as Node;
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    head.next = head.next;
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].writes).toEqual([{ s: "nodes", k: "n1", f: "next" }]);
+    expect(t.steps[1].ops).toEqual([]);
+  });
+});
+
+describe("tracer: annotations", () => {
+  it("a region is re-evaluated as its locals move, and is absent before they exist", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [1, 2, 3]);
+    t.begin();
+    t.enter(0, {});
+    let ready = false;
+    let i = 0;
+    t.anno([
+      {
+        name: "smaller",
+        get: () => {
+          if (!ready) throw new ReferenceError("i");
+          return t.range(a, 0, i, false);
+        },
+      },
+    ]);
+    t.at(1, {});
+    ready = true;
+    t.at(2, {});
+    i = 2;
+    t.exit(0);
+    t.finish();
+    const sets = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "set" && o.at.s === "anno:0");
+    expect(sets).toEqual([
+      { o: "set", at: { s: "anno:0", k: "smaller" }, v: { $range: { s: "a", from: 0, to: 0 } } },
+      { o: "set", at: { s: "anno:0", k: "smaller" }, v: { $range: { s: "a", from: 0, to: 2 } }, was: { $range: { s: "a", from: 0, to: 0 } } },
+    ]);
+    expect(t.steps.every((s) => s.reads.length === 0)).toBe(true);
+  });
+
+  it("a caller's annotation moved by its callee lands on the caller's reopened step", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [1, 2]);
+    t.begin();
+    t.enter(0, {});
+    t.anno([{ name: "first", get: () => a[0] }]);
+    t.at(5, {});
+    t.enter(1, {});
+    t.at(6, {});
+    a[0] = 9;
+    t.exit(1);
+    t.at(7, {});
+    t.exit(0);
+    t.finish();
+    const moved = { o: "set", at: { s: "anno:0", k: "first" }, v: 9, was: 1 };
+    const home = t.steps.filter((s) => s.ops.some((o) => JSON.stringify(o) === JSON.stringify(moved)));
+    expect(home.map((s) => [s.kind, s.at, s.span])).toEqual([["stmt", 5, 0]]);
+  });
+});
