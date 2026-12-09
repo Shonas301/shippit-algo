@@ -96,6 +96,70 @@ export function transform(name: string, source: string, opts: { directives?: boo
       ? `{ name: ${JSON.stringify(d.name)}, get: () => $.slot(${d.struct}, ${d.from}) }`
       : `{ name: ${JSON.stringify(d.name)}, get: () => $.range(${d.struct}, ${d.from}, ${d.to}, ${d.closed}) }`;
 
+  // a transfer source: an element read, a local, or a ternary or parens over them
+  const isSource = (e: ts.Expression, ctx: Ctx): boolean => {
+    if (ts.isParenthesizedExpression(e)) return isSource(e.expression, ctx);
+    if (ts.isElementAccessExpression(e)) return !e.questionDotToken;
+    if (ts.isIdentifier(e)) return ctx.scope.some((names) => names.includes(e.text));
+    if (ts.isConditionalExpression(e)) return isSource(e.whenTrue, ctx) || isSource(e.whenFalse, ctx);
+    return false;
+  };
+
+  // every evaluated source position pushes one token: a leaf its item, anything else null
+  const wrapSource = (e: ts.Expression, ctx: Ctx): void => {
+    if (ts.isParenthesizedExpression(e)) return wrapSource(e.expression, ctx);
+    if (ts.isConditionalExpression(e)) {
+      wrapSource(e.whenTrue, ctx);
+      wrapSource(e.whenFalse, ctx);
+      return;
+    }
+    const start = e.getStart(sf);
+    if (ts.isElementAccessExpression(e) && !e.questionDotToken) {
+      edits.push({ pos: start, text: "$.xe(" });
+      edits.push({ pos: e.expression.end, end: e.argumentExpression.getStart(sf), text: ", " });
+      edits.push({ pos: e.argumentExpression.end, end: e.end, text: ")" });
+      return;
+    }
+    if (ts.isIdentifier(e) && isSource(e, ctx)) {
+      edits.push({ pos: start, end: e.end, text: `$.xv(${JSON.stringify(e.text)}, ${e.text})` });
+      return;
+    }
+    edits.push({ pos: start, text: "$.xn(" });
+    edits.push({ pos: e.end, text: ")" });
+  };
+
+  const bindTo = (name: string, e: ts.Expression, ctx: Ctx): void => {
+    edits.push({ pos: e.getStart(sf), text: `$.bind(${JSON.stringify(name)}, ` });
+    wrapSource(e, ctx);
+    edits.push({ pos: e.end, text: ")" });
+  };
+
+  const bindDecls = (list: ts.VariableDeclarationList, ctx: Ctx): void => {
+    for (const d of list.declarations) {
+      if (ts.isIdentifier(d.name) && d.initializer && isSource(d.initializer, ctx)) bindTo(d.name.text, d.initializer, ctx);
+    }
+  };
+
+  // marks pure transfers so the tracer can carry item identity through them. same with directives on or off
+  const markTransfers = (stmt: ts.Statement, ctx: Ctx): void => {
+    if (ts.isVariableStatement(stmt)) return bindDecls(stmt.declarationList, ctx);
+    if (!ts.isExpressionStatement(stmt)) return;
+    const e = stmt.expression;
+    if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+    const { left, right } = e;
+    if (ts.isIdentifier(left) && isSource(right, ctx)) return bindTo(left.text, right, ctx);
+    if (ts.isElementAccessExpression(left) && isSource(right, ctx)) return wrapSource(right, ctx);
+    if (
+      ts.isArrayLiteralExpression(left) &&
+      ts.isArrayLiteralExpression(right) &&
+      left.elements.length === right.elements.length &&
+      left.elements.every((t) => ts.isElementAccessExpression(t)) &&
+      right.elements.some((s) => isSource(s, ctx))
+    ) {
+      for (const s of right.elements) wrapSource(s, ctx);
+    }
+  };
+
   function visitBlock(block: ts.Block, ctx: Ctx): void {
     ctx.scope.push([]);
     for (const s of block.statements) visitStatement(s, ctx, true);
@@ -151,7 +215,10 @@ export function transform(name: string, source: string, opts: { directives?: boo
       if (stmt.initializer) {
         const init = stmt.initializer;
         pre = at(ctx, init.getStart(sf), init.end, line, true) + "; ";
-        if (ts.isVariableDeclarationList(init)) names.push(...declared(init));
+        if (ts.isVariableDeclarationList(init)) {
+          bindDecls(init, ctx);
+          names.push(...declared(init));
+        }
       }
       const wrap = !inBlock && pre !== "";
       if (pre) edits.push({ pos: start, text: wrap ? "{ " + pre : pre });
@@ -172,6 +239,7 @@ export function transform(name: string, source: string, opts: { directives?: boo
     // a simple statement
     const marker = at(ctx, start, stmt.end, line, true) + "; ";
     edits.push({ pos: start, text: inBlock ? marker : "{ " + marker });
+    markTransfers(stmt, ctx);
     rewriteNews(stmt);
     if (!inBlock) edits.push({ pos: stmt.end, text: " }" });
     if (ts.isVariableStatement(stmt)) ctx.scope[ctx.scope.length - 1].push(...declared(stmt.declarationList));

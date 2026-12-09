@@ -21,6 +21,10 @@ function runStub(code: string): Record<string, unknown> {
     slot: () => null,
     range: () => null,
     new: (cls: new (...a: unknown[]) => object, args: unknown[]) => new cls(...args),
+    xe: (o: Record<PropertyKey, unknown>, k: PropertyKey) => o[k],
+    xv: (_: string, v: unknown) => v,
+    xn: (v: unknown) => v,
+    bind: (_: string, v: unknown) => v,
   };
   const exports: Record<string, unknown> = {};
   new Function("exports", "$", js)(exports, $);
@@ -66,9 +70,9 @@ describe("transform: quicksort", () => {
   });
 
   it("never captures a local before its declaration", () => {
-    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi \}\); const pivot = a\[hi\]/);
-    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot \}\); let i = lo/);
-    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot, i \}\); for \(let j = lo/);
+    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi \}\); const pivot = \$\.bind\("pivot", \$\.xe\(a, hi\)\)/);
+    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot \}\); let i = \$\.bind\("i", \$\.xv\("lo", lo\)\)/);
+    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot, i \}\); for \(let j = \$\.bind\("j", \$\.xv\("lo", lo\)\)/);
   });
 
   it("the instrumented module still sorts", () => {
@@ -111,6 +115,50 @@ describe("transform: avl", () => {
     expect(tree.root?.key).toBe(20);
     expect(tree.root?.left?.key).toBe(10);
     expect(tree.root?.right?.key).toBe(30);
+  });
+});
+
+describe("transform: transfers", () => {
+  const code = (body: string): string =>
+    transform("x", `function f(a: number[], i: number, j: number, c: boolean) {\n${body}\n}`).code;
+
+  it("an element read bound to a local", () => {
+    expect(code("  const t = a[i]")).toContain('const t = $.bind("t", $.xe(a, i))');
+  });
+
+  it("an element write from an element read", () => {
+    expect(code("  a[i] = a[j]")).toContain("a[i] = $.xe(a, j)");
+  });
+
+  it("a destructuring swap pairs each target with its source", () => {
+    expect(code("  [a[i], a[j]] = [a[j], a[i]]")).toContain("[a[i], a[j]] = [$.xe(a, j), $.xe(a, i)]");
+  });
+
+  it("a local written back", () => {
+    expect(code("  const t = a[i]\n  a[j] = t")).toContain('a[j] = $.xv("t", t)');
+  });
+
+  it("a ternary pushes one token whichever branch runs", () => {
+    expect(code("  a[i] = c ? a[j] : 0")).toContain("a[i] = c ? $.xe(a, j) : $.xn(0)");
+  });
+
+  it("an index with a side effect is evaluated once", () => {
+    expect(code("  a[i] = a[j++]")).toContain("a[i] = $.xe(a, j++)");
+  });
+
+  it("computed writes and calls are not transfers", () => {
+    const out = code("  a[i] = a[j] + 1\n  const p = f(a, i, j, c)");
+    expect(out).toContain("a[i] = a[j] + 1");
+    expect(out).toContain("const p = f(a, i, j, c)");
+    expect(out).not.toContain("$.xe");
+  });
+
+  it("a statement outside a block keeps its braces balanced", () => {
+    expect(code("  if (c) a[i] = a[j]")).toMatch(/\{ \$\.at\(\d+, \{ a, i, j, c \}\); a\[i\] = \$\.xe\(a, j\) \}/);
+  });
+
+  it("transfers are marked with directives off too", () => {
+    expect(transform("quicksort", quicksort, { directives: false }).code).toContain("[$.xe(a, j), $.xe(a, i)]");
   });
 });
 

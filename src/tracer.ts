@@ -1,11 +1,19 @@
-import type { Loc, Op, Snapshot, SpanDef, SpanInst, Step, StructId, Val } from "./contract";
+import type { Item, Loc, Op, Snapshot, SpanDef, SpanInst, Step, StructId, Val } from "./contract";
 import { Store, type Plain } from "./store";
 
 export type AnnoDef = { name: string; get: () => Val | undefined };
 export type Ctor = new (...args: never[]) => object;
 
 type Open = { step: Step; r: Set<string>; w: Set<string>; reopened: boolean };
-type Live = { inst: SpanInst; annos: AnnoDef[]; anno: StructId | null; resume: number };
+type Token = Item | null;
+type Live = {
+  inst: SpanInst;
+  annos: AnnoDef[];
+  anno: StructId | null;
+  resume: number;
+  pending: Token[]; // one per evaluated transfer position, this frame, this statement
+  shadow: Map<string, { item: Token; v: unknown }>; // the item each local holds
+};
 
 const key = (l: Loc): string => `${l.s}|${l.k ?? ""}|${l.f ?? ""}`;
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -101,7 +109,7 @@ export class Tracer {
     const scope = args.flatMap((a) => (a !== null && typeof a === "object" && "$ref" in a ? [a.$ref] : []));
     const inst: SpanInst = { id, parent: parent ? parent.inst.id : null, def, args, scope, frame };
     this.spans.push(inst);
-    this.stack.push({ inst, annos: [], anno: null, resume: -1 });
+    this.stack.push({ inst, annos: [], anno: null, resume: -1, pending: [], shadow: new Map() });
     this.open(this.def(def).range, "enter", false);
     this.emit({ o: "new", s: frame, shape: "vars" });
     for (const [name, v] of Object.entries(params)) {
@@ -117,6 +125,7 @@ export class Tracer {
   }
 
   at(range: number, locals: Record<string, unknown>, fold = false, note?: () => string): void {
+    this.need().pending.length = 0;
     this.tick++;
     this.diffLocals(locals);
     if (fold && this.cur) return;
@@ -154,6 +163,40 @@ export class Tracer {
 
   range(seq: object, from: number, to: number, closed: boolean): Val {
     return { $range: { s: this.locOf(seq).s, from, to: closed ? to + 1 : to } };
+  }
+
+  // ---- transfers. the transform marks them, so identity follows the source's dataflow
+
+  // an element read in a transfer position: pushes the item read, or null off a tracked seq
+  xe(obj: unknown, k: PropertyKey): unknown {
+    const v = (obj as Record<PropertyKey, unknown>)[k];
+    const loc = typeof obj === "object" && obj !== null ? this.locs.get(obj) : undefined;
+    const seq = loc ? this.seqs.get(loc.s) : undefined;
+    const n = typeof k === "number" ? k : index(k);
+    const ok = loc && seq && n !== null && Number.isInteger(n) && n >= 0 && n < seq.length;
+    this.need().pending.push(ok ? structuredClone(this.store.item({ s: loc.s, k: n })) : null);
+    return v;
+  }
+
+  // a local in a transfer position: the item it holds, if it still holds that value
+  xv(name: string, v: unknown): unknown {
+    const live = this.need();
+    const held = live.shadow.get(name);
+    live.pending.push(held && Object.is(held.v, v) ? held.item : null);
+    return v;
+  }
+
+  // a branch of a transfer position that is not a leaf: keeps one token per position
+  xn(v: unknown): unknown {
+    this.need().pending.push(null);
+    return v;
+  }
+
+  // a local bound from a transfer now holds that item
+  bind(name: string, v: unknown): unknown {
+    const live = this.need();
+    live.shadow.set(name, { item: live.pending.shift() ?? null, v });
+    return v;
   }
 
   // ---- one action
