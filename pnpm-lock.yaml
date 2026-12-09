@@ -24,6 +24,9 @@ importers:
       eslint:
         specifier: ^9.0.0
         version: 9.39.5
+      vite:
+        specifier: ^7.3.8
+        version: 7.3.8(@types/node@26.6.11)
       vitest:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@26.6.11)

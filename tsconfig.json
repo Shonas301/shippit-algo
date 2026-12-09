@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true
   },
-  "include": ["src/**/*", "test/**/*", "algos/**/*", "vitest.config.ts"]
+  "include": ["src/**/*", "test/**/*", "algos/**/*", "vitest.config.ts", "vite.config.ts"]
 }

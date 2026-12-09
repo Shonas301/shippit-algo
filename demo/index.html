@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>shippit · algo</title>
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@300;400;600&family=Jost:wght@300;400;500&display=swap"
+    />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="bar frame">
+      <h1 class="mark">shippit <span>·</span> algo</h1>
+      <label class="field">
+        <span class="label">algorithm</span>
+        <select id="algo">
+          <option value="quicksort">quicksort</option>
+          <option value="insertion">insertion sort</option>
+          <option value="mergesort">merge sort</option>
+          <option value="avl">avl insert</option>
+        </select>
+      </label>
+      <div id="seq-controls" class="controls">
+        <label class="field grow">
+          <span class="label">values</span>
+          <input id="values" type="text" value="5, 2, 8, 2, 9, 1, 6" spellcheck="false" autocomplete="off" />
+        </label>
+        <button id="shuffle" type="button">shuffle</button>
+        <button id="random" type="button">random</button>
+        <button id="run" type="button" class="primary">run</button>
+      </div>
+      <div id="tree-controls" class="controls" hidden>
+        <label class="field">
+          <span class="label">key</span>
+          <input id="key" type="number" value="10" step="1" />
+        </label>
+        <button id="insert" type="button" class="primary">insert</button>
+        <button id="insert-random" type="button">random</button>
+        <button id="clear" type="button">clear</button>
+      </div>
+    </header>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <main class="grid">
+      <section class="stage frame" aria-label="stage">
+        <h2 class="label">stage</h2>
+        <svg id="stage" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="algorithm state"></svg>
+      </section>
+      <div class="side">
+        <section class="code frame" aria-label="source">
+          <h2 class="label">source <span id="fname" class="dim"></span></h2>
+          <div id="code" class="code-scroll"><pre class="gutter" id="gutter"></pre><pre class="src" id="src"></pre></div>
+          <p id="caption" class="caption"><span id="caption-text"></span><span id="caption-result" class="result"></span></p>
+        </section>
+        <section class="stack frame" aria-label="call stack">
+          <h2 class="label">call stack</h2>
+          <ol id="stack" class="frames"></ol>
+        </section>
+      </div>
+    </main>
+
+    <footer class="transport frame">
+      <div class="buttons">
+        <button id="first" type="button" title="to start">|‹</button>
+        <button id="back" type="button" title="back (left arrow)">‹</button>
+        <button id="play" type="button" class="primary play" title="play / pause (space)">play</button>
+        <button id="step" type="button" title="step (right arrow)">›</button>
+        <button id="last" type="button" title="to end">›|</button>
+      </div>
+      <input id="scrub" type="range" min="0" max="0" value="0" aria-label="scrub" />
+      <span id="counter" class="counter">0 / 0</span>
+      <label class="field">
+        <span class="label">speed</span>
+        <input id="speed" type="range" min="1" max="20" value="4" aria-label="steps per second" />
+      </label>
+      <div class="toggle" role="group" aria-label="granularity">
+        <button id="g-changes" type="button" aria-pressed="true">changes</button>
+        <button id="g-every" type="button" aria-pressed="false">every step</button>
+      </div>
+    </footer>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

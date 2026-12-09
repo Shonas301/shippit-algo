@@ -1,0 +1,508 @@
+:root {
+  --canvas: #070b14;
+  --gold: #d4af37;
+  --dim: color-mix(in srgb, #d4af37 30%, #070b14);
+  --faint: color-mix(in srgb, #d4af37 12%, #070b14);
+  --jade: #2fb38a;
+  --line: 1.5px;
+  --dur: 300ms;
+  --label: "Josefin Sans", "Jost", system-ui, sans-serif;
+  --text: "Jost", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--gold);
+  font-family: var(--text);
+  font-weight: 300;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100vh;
+  padding: 18px;
+}
+
+/* tramline: a gold line with a dim one outside it */
+.frame {
+  border: var(--line) solid var(--gold);
+  outline: var(--line) solid var(--dim);
+  outline-offset: 3px;
+  margin: 4px;
+  padding: 12px 14px;
+}
+
+.label,
+h1,
+h2,
+button,
+select {
+  font-family: var(--label);
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-weight: 400;
+}
+
+.label {
+  font-size: 11px;
+  color: var(--gold);
+}
+
+h2.label {
+  margin: 0 0 10px;
+  display: flex;
+  gap: 1em;
+  align-items: baseline;
+}
+
+.dim {
+  color: var(--dim);
+  text-transform: none;
+  letter-spacing: 0.05em;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 18px;
+}
+
+.mark {
+  margin: 0 12px 0 0;
+  font-size: 18px;
+  font-weight: 300;
+  letter-spacing: 0.4em;
+  align-self: center;
+}
+
+.mark span {
+  color: var(--dim);
+}
+
+.controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex: 1;
+}
+
+.controls[hidden] {
+  display: none;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field.grow {
+  flex: 1;
+  min-width: 200px;
+}
+
+input[type="text"],
+input[type="number"],
+select {
+  background: var(--canvas);
+  color: var(--gold);
+  border: var(--line) solid var(--dim);
+  padding: 6px 8px;
+  font-family: var(--text);
+  font-size: 14px;
+}
+
+input[type="number"] {
+  width: 7em;
+}
+
+input:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: var(--line) solid var(--jade);
+  outline-offset: 2px;
+}
+
+button {
+  background: var(--canvas);
+  color: var(--gold);
+  border: var(--line) solid var(--gold);
+  padding: 7px 12px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--faint);
+}
+
+button.primary {
+  border-style: double;
+  border-width: 4px;
+  padding: 5px 14px;
+}
+
+button[aria-pressed="true"] {
+  color: var(--canvas);
+  background: var(--gold);
+}
+
+input[type="range"] {
+  accent-color: var(--gold);
+}
+
+.status {
+  margin: 0 4px;
+  min-height: 1.3em;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.status.error {
+  color: var(--gold);
+  border-left: 4px double var(--gold);
+  padding-left: 8px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  min-height: 420px;
+}
+
+#stage {
+  width: 100%;
+  flex: 1;
+  min-height: 360px;
+  display: block;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+
+.code-scroll {
+  display: flex;
+  max-height: 46vh;
+  overflow: auto;
+  border-top: var(--line) solid var(--dim);
+  border-bottom: var(--line) solid var(--dim);
+  position: relative;
+}
+
+.code-scroll pre {
+  margin: 0;
+  padding: 8px 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.gutter {
+  color: var(--dim);
+  text-align: right;
+  padding: 8px 10px !important;
+  border-right: var(--line) solid var(--faint);
+  user-select: none;
+}
+
+.src {
+  padding-left: 12px !important;
+  padding-right: 12px !important;
+  flex: 1;
+  color: color-mix(in srgb, var(--gold) 80%, var(--canvas));
+}
+
+.src .fn {
+  background: var(--faint);
+}
+
+.src .cur {
+  color: var(--canvas);
+  background: var(--jade);
+}
+
+.caption {
+  margin: 10px 0 0;
+  min-height: 1.4em;
+  font-size: 15px;
+  font-weight: 400;
+  display: flex;
+  gap: 0.8em;
+}
+
+.caption .result {
+  font-family: var(--label);
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 12px;
+  align-self: center;
+}
+
+.caption .result.true {
+  color: var(--jade);
+}
+
+.caption .result.false {
+  color: var(--dim);
+}
+
+.frames {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 32vh;
+  overflow: auto;
+}
+
+.frames li {
+  border-left: var(--line) solid var(--dim);
+  padding: 2px 0 2px 10px;
+}
+
+.frames li.current {
+  border-left: 4px double var(--jade);
+}
+
+.frames .fname {
+  font-family: var(--label);
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 11px;
+}
+
+.frames li.current .fname {
+  color: var(--jade);
+}
+
+.frames dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 14px;
+  row-gap: 1px;
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.frames dt {
+  color: var(--dim);
+}
+
+.frames dd {
+  margin: 0;
+}
+
+.frames dd.held {
+  color: var(--jade);
+}
+
+.transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.transport .buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.transport .play {
+  min-width: 6.5em;
+}
+
+#scrub {
+  flex: 1;
+  min-width: 160px;
+}
+
+.counter {
+  font-family: var(--mono);
+  font-size: 12px;
+  min-width: 9em;
+  text-align: right;
+}
+
+.toggle {
+  display: flex;
+}
+
+.toggle button + button {
+  border-left: none;
+}
+
+/* ---- svg stage */
+
+#stage text {
+  fill: var(--gold);
+  font-family: var(--text);
+  font-size: 12px;
+}
+
+#stage .lbl {
+  font-family: var(--label);
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 10px;
+}
+
+#stage .dimtext {
+  fill: var(--dim);
+}
+
+#stage .item {
+  transition: transform var(--dur) ease-in-out;
+}
+
+#stage .item rect.bar {
+  fill: var(--faint);
+  stroke: var(--gold);
+  stroke-width: var(--line);
+}
+
+#stage .item rect.ring {
+  fill: none;
+  stroke: none;
+  stroke-width: 1px;
+}
+
+#stage .item.read rect.ring {
+  stroke: var(--gold);
+}
+
+#stage .item.written rect.bar {
+  fill: color-mix(in srgb, var(--jade) 35%, var(--canvas));
+  stroke: var(--jade);
+}
+
+#stage .item.written text.val {
+  fill: var(--jade);
+}
+
+#stage .item.echo rect.bar {
+  fill: none;
+  stroke: var(--dim);
+  stroke-dasharray: 4 3;
+}
+
+#stage .item.echo text.val {
+  fill: var(--dim);
+}
+
+#stage .item.held rect.bar {
+  stroke: var(--jade);
+}
+
+#stage .item text.tag {
+  display: none;
+  fill: var(--jade);
+}
+
+#stage .item.held text.tag {
+  display: inline;
+}
+
+#stage .line {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: var(--line);
+}
+
+#stage .line.dim {
+  stroke: var(--dim);
+}
+
+#stage .line.live,
+#stage .line.written {
+  stroke: var(--jade);
+}
+
+#stage text.live {
+  fill: var(--jade);
+}
+
+#stage .node rect {
+  fill: var(--canvas);
+  stroke: var(--gold);
+  stroke-width: var(--line);
+}
+
+#stage .node rect.inner {
+  stroke: var(--dim);
+  stroke-width: 1px;
+}
+
+#stage .node.read rect.inner {
+  stroke: var(--gold);
+}
+
+#stage .node.written rect {
+  stroke: var(--jade);
+}
+
+#stage .node.written text.key {
+  fill: var(--jade);
+}
+
+#stage .node.detached rect {
+  stroke-dasharray: 4 3;
+}
+
+#stage .node text.key {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+#stage .node text.sub,
+#stage .node text.tags {
+  font-size: 10px;
+}
+
+#stage .node text.tags {
+  fill: var(--jade);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+
+  *,
+  #stage .item {
+    transition: none !important;
+  }
+}

@@ -3,7 +3,7 @@ import tsparser from "@typescript-eslint/parser";
 
 export default [
   {
-    files: ["src/**/*.ts", "test/**/*.ts", "algos/**/*.ts"],
+    files: ["src/**/*.ts", "test/**/*.ts", "algos/**/*.ts", "demo/**/*.ts", "vite.config.ts"],
     languageOptions: {
       parser: tsparser,
       parserOptions: { ecmaVersion: "latest", sourceType: "module" },

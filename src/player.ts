@@ -25,4 +25,11 @@ export class Player {
     for (let i = ops.length - 1; i >= 0; i--) this.store.undo(ops[i]);
     return true;
   }
+
+  // to step n, clamped to [0, steps.length]
+  seek(n: number): void {
+    const to = Math.max(0, Math.min(Math.trunc(n), this.trace.steps.length));
+    while (this.pos < to) this.next();
+    while (this.pos > to) this.prev();
+  }
 }

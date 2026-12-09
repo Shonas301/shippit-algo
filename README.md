@@ -1,13 +1,15 @@
 # shippit-algo
 
-algorithm visualizer for shippit.live. spikes 1 and 2: the build transform and tracer, headless.
+algorithm visualizer for shippit.live. spikes 1 to 3: the build transform, the tracer, and a first demo page.
 
-one typescript source produces a trace (an initial snapshot plus steps of reversible ops). nothing here draws anything yet.
+one typescript source produces a trace (an initial snapshot plus steps of reversible ops). `pnpm demo` serves the demo on :8788 (quicksort, insertion sort, merge sort, avl insert): structure on the left, the code that ran on the right, step either way.
 
 - `pnpm test` runs the unit tests (store, directives, transform, tracer), the worked-example claims for quicksort, avl and item identity, and the conformance tests over 23 cases: 8 quicksort inputs, 4 insertion sort, 5 merge sort, 4 avl rotations, a 30-key avl session and a folded three-statement swap
   - seven conformance tests per case; 7a (item ids at the end match the untransformed source run on boxed values) runs with directives on and off on the 18 seq cases. 197 of 197 pass
   - test 6, 7a and 7b compare item ids, not just values. tests 1 and 3 compare values against the real structure
-- `pnpm lint`, `pnpm typecheck`
+- `pnpm lint`, `pnpm typecheck`, `pnpm demo:build`
+
+spike 3: `// @inline` above a pure read helper gives it no span (avl's `height`). an item whose only home is a local is shown in that local's frame (insertion sort's `key`), and conformance 7c checks no item ever vanishes. the counts above are from spike 2; `pnpm test` prints the current ones.
 
 how identity works (spike 2): the transform marks pure transfers (an element read, a local, a ternary or destructuring pair of those). a seq write that carries an item moves it there, and the slot it left keeps an echo of its value. a computed write keeps the slot's item. `slice` moves the items into a new seq owned by the slicing frame.
 
