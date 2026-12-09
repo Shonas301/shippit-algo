@@ -13,7 +13,20 @@ export type Case = {
   plain: (mod: Record<string, unknown>) => unknown;
   // reads the same end state back out of a finished session
   result: (firstArgs: unknown[]) => unknown;
+  // relational seq algorithms only: the item ids of `a`, per slot, after the untransformed run on boxes
+  oracle?: (mod: Record<string, unknown>) => string[];
 };
+
+// a number with identity: `<` and `>` go through valueOf, the object travels with the item
+class Box {
+  constructor(
+    readonly v: number,
+    readonly id: string,
+  ) {}
+  valueOf(): number {
+    return this.v;
+  }
+}
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), "utf8");
 export const QUICKSORT = read("../algos/quicksort.ts");
@@ -49,6 +62,11 @@ export function seqCase(label: string, source: string, action: string, values: n
       return a;
     },
     result: (first) => [...(first[0] as number[])],
+    oracle: (mod) => {
+      const boxes = values.map((v, i) => new Box(v, `a:${i}`));
+      (mod[action] as (a: Box[]) => void)(boxes);
+      return boxes.map((b) => b.id);
+    },
   };
 }
 

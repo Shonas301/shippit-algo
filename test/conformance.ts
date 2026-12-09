@@ -1,15 +1,24 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import type { StructId, Trace } from "../src/contract";
+import type { Snapshot, StructId, Trace } from "../src/contract";
 import { Player } from "../src/player";
 import { Session, load } from "../src/session";
-import { project, type Plain } from "../src/store";
+import { project } from "../src/store";
 import { transform } from "../src/transform";
 import type { Case } from "./cases";
 
 const isAnno = (s: StructId): boolean => s.startsWith("anno:");
 // what the audit can't see from outside: frames and annotations
 const hidden = (s: StructId): boolean => isAnno(s) || s.startsWith("frame");
+const keep = (snap: Snapshot): Snapshot => Object.fromEntries(Object.entries(snap).filter(([s]) => !isAnno(s)));
+
+function endIds(trace: Trace, s: StructId): string[] {
+  const p = new Player(trace);
+  while (p.next());
+  const st = p.store.struct(s);
+  if (st.shape !== "seq") throw new Error(`${s} is not a seq`);
+  return st.items.map((i) => i.id);
+}
 
 function record(c: Case, directives: boolean) {
   const build = transform(c.name, c.source, { directives });
@@ -22,14 +31,14 @@ function record(c: Case, directives: boolean) {
   return { build, calls, runs };
 }
 
-function statesByTick(trace: Trace): { t: number; state: Plain }[] {
+function statesByTick(trace: Trace): { t: number; state: Snapshot }[] {
   const p = new Player(trace);
-  const out: { t: number; state: Plain }[] = [];
-  while (p.next()) out.push({ t: trace.steps[p.pos - 1].t, state: project(p.store.snapshot(), isAnno) });
+  const out: { t: number; state: Snapshot }[] = [];
+  while (p.next()) out.push({ t: trace.steps[p.pos - 1].t, state: keep(p.store.snapshot()) });
   return out;
 }
 
-// the six things that must hold, per the contract, as defined for spike 1
+// the seven things that must hold, per the contract, as defined for spike 1
 export function conformance(c: Case): void {
   describe(`conformance: ${c.name}`, () => {
     it("1 replay: init plus all ops is the real structure", () => {
@@ -87,7 +96,7 @@ export function conformance(c: Case): void {
       expect(again).toBe(once);
     });
 
-    it("6 undirected validity: directives never change state", () => {
+    it("6 undirected validity: directives never change state, item ids included", () => {
       const coarse = record(c, true);
       const fine = record(c, false);
       expect(fine.build.display).toBe(coarse.build.display);
@@ -95,13 +104,31 @@ export function conformance(c: Case): void {
       coarse.runs.forEach((run, i) => {
         const bare = fine.runs[i];
         const fineStates = statesByTick(bare.trace);
-        const start = project(bare.trace.init, isAnno);
+        const start = keep(bare.trace.init);
         for (const at of statesByTick(run.trace)) {
           const upto = fineStates.filter((s) => s.t <= at.t);
           expect(at.state, `tick ${at.t}`).toEqual(upto.length ? upto[upto.length - 1].state : start);
         }
         expect(run.real).toEqual(bare.real);
       });
+    });
+
+    if (c.oracle) {
+      const oracle = c.oracle;
+      it.each([true, false])("7a identity: ids at the end match the boxed run (directives %s)", (directives) => {
+        const { build, runs } = record(c, directives);
+        expect(endIds(runs[runs.length - 1].trace, "a")).toEqual(oracle(load(build.display)));
+      });
+    }
+
+    it("7b conservation: item ids are unique across every seq after every step", () => {
+      for (const run of record(c, true).runs) {
+        const p = new Player(run.trace);
+        for (let n = 0; p.next(); n++) {
+          const ids = Object.values(p.store.structs).flatMap((st) => (st.shape === "seq" ? st.items.map((i) => i.id) : []));
+          expect(new Set(ids).size, `step ${n}`).toBe(ids.length);
+        }
+      }
     });
   });
 }
