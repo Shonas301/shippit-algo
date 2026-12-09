@@ -33,6 +33,7 @@ export const QUICKSORT = read("../algos/quicksort.ts");
 export const AVL = read("../algos/avl.ts");
 export const REVERSE = read("./fixtures/reverse.ts");
 export const INSERTION = read("../algos/insertion.ts");
+export const MERGE = read("../algos/mergesort.ts");
 
 // mulberry32: the inputs are seeded so a failure can be replayed
 export function rng(seed: number): () => number {
@@ -114,6 +115,11 @@ export const CASES: Case[] = [
   seqCase("duplicates", INSERTION, "insertionSort", [2, 2, 1, 2, 1]),
   seqCase("sorted", INSERTION, "insertionSort", [1, 2, 3, 4]),
   seqCase("seed 4, 16 values under 10", INSERTION, "insertionSort", ints(4, 16, 10)),
+  seqCase("[3,1,2]", MERGE, "mergeSort", [3, 1, 2]),
+  seqCase("one element", MERGE, "mergeSort", [7]),
+  seqCase("sorted", MERGE, "mergeSort", [1, 2, 3, 4, 5, 6]),
+  seqCase("duplicates", MERGE, "mergeSort", [2, 2, 1, 2, 1]),
+  seqCase("seed 5, 16 values under 10", MERGE, "mergeSort", ints(5, 16, 10)),
 ];
 
 // partition's `smaller` region names `i` above `let i`, so each tracer warns once. expected; any other warn still prints
