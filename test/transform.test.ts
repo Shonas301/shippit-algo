@@ -164,6 +164,39 @@ describe("transform: transfers", () => {
   });
 });
 
+describe("transform: @inline", () => {
+  const src = (helper: string): string =>
+    `class Node {\n  height = 1\n  left: Node | null = null\n}\nfunction other(n: Node): number {\n  return n.height\n}\n// @inline\n${helper}\n/** @action */\nexport function go(n: Node): number {\n  return height(n)\n}`;
+  const reader = "function height(n: Node | null): number {\n  return n ? n.height : 0\n}";
+
+  it("an inlined function gets no span, no markers and no display trace of the directive", () => {
+    const build = transform("x", src(reader));
+    expect(build.spans.map((s) => s.name)).toEqual(["other", "go"]);
+    expect(build.code).toContain("function height(n: Node | null): number {\n  return n ? n.height : 0\n}");
+    expect(build.display).not.toContain("@inline");
+  });
+
+  it("holds with directives off: which functions are traced is not presentation", () => {
+    const on = transform("x", src(reader));
+    const off = transform("x", src(reader), { directives: false });
+    expect(off.spans).toEqual(on.spans);
+    expect(off.ranges).toEqual(on.ranges);
+  });
+
+  it.each([
+    ["function height(n: Node): number {\n  n.height = 2\n  return 2\n}", "writes a field on line 9"],
+    ["function height(n: Node): number {\n  n.height++\n  return 2\n}", "writes a field on line 9"],
+    ["function height(n: Node): number {\n  return other(n)\n}", "calls traced other on line 9"],
+    ["function height(n: Node): number {\n  return new Node().height\n}", "creates a tracked object on line 9"],
+  ])("rejects an inlined function that is not a pure reader: %#", (helper, why) => {
+    expect(() => transform("x", src(helper))).toThrow(why);
+  });
+
+  it("rejects @inline on an @action", () => {
+    expect(() => transform("x", "// @inline\n/** @action */\nexport function go(): void {\n}")).toThrow("both @action and @inline");
+  });
+});
+
 describe("transform: errors", () => {
   it("rejects what it can't instrument", () => {
     expect(() => transform("x", "function f(a: number[]) {\n  for (const v of a) v\n}")).toThrow("ForOfStatement on line 2 is not in spike 1");

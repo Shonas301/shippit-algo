@@ -106,4 +106,15 @@ describe("avl insert trace", () => {
     }
     balanced(root() as S);
   });
+
+  it("height is inlined: no span of its own, its reads sit on the statement that called it", () => {
+    const { traces } = inserts([20, 10]);
+    expect(count(traces, "height")).toBe(0);
+    const t = traces[1];
+    const def = t.source.spans.findIndex((s) => s.name === "update");
+    const inst = t.spans.find((s) => s.def === def);
+    const step = t.steps.find((s) => s.span === inst?.id && s.kind === "stmt" && s.writes.some((l) => l.f === "height"));
+    expect(step?.reads.filter((l) => l.f === "height").length).toBeGreaterThan(0);
+    expect(step?.reads.some((l) => l.f === "left")).toBe(true);
+  });
 });

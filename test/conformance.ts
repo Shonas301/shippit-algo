@@ -80,7 +80,7 @@ export function conformance(c: Case): void {
       for (const { trace } of runs) {
         const text = trace.source.files[0].text;
         expect(createHash("sha256").update(text).digest("hex")).toBe(trace.algo.sourceHash);
-        expect(text).not.toMatch(/@(action|step|fold|role|region)\b/);
+        expect(text).not.toMatch(/@(action|step|fold|role|region|inline)\b/);
         for (const step of trace.steps) {
           const r = trace.source.ranges[step.at];
           expect(r, `range ${step.at}`).toBeDefined();

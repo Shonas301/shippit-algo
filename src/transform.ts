@@ -41,6 +41,36 @@ export function transform(name: string, source: string, opts: { directives?: boo
   const claimed = new Set<Directive>();
   const classes = sf.statements.flatMap((s) => (ts.isClassDeclaration(s) && s.name ? [s.name.text] : []));
 
+  // which functions are traced is structure, not presentation: @action and @inline hold with directives off too
+  const fnAt = new Map<number, string>();
+  for (const s of sf.statements) if (ts.isFunctionDeclaration(s) && s.name) fnAt.set(lineOf(s.getStart(sf)), s.name.text);
+  const inlined = new Set(directives.flatMap((d) => (d.kind === "inline" && fnAt.has(d.line) ? [fnAt.get(d.line) as string] : [])));
+  const traced = new Set([...fnAt.values()].filter((n) => !inlined.has(n)));
+
+  const ASSIGN = [ts.SyntaxKind.FirstAssignment, ts.SyntaxKind.LastAssignment];
+  const isPlace = (e: ts.Expression): boolean => ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e);
+
+  // an inlined function is a pure reader: its reads land on the calling statement's step and it gets no span
+  const checkInline = (fn: ts.FunctionDeclaration, fname: string): void => {
+    const bad = (n: ts.Node, what: string): never => {
+      throw new Error(`transform: @inline ${fname} ${what} on line ${lineOf(n.getStart(sf)) + 1}; only a pure reader can be inlined`);
+    };
+    const visit = (n: ts.Node): void => {
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ASSIGN[0] && n.operatorToken.kind <= ASSIGN[1] && isPlace(n.left)) {
+        bad(n, "writes a field");
+      }
+      if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && isPlace(n.operand)) {
+        const op = n.operator;
+        if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) bad(n, "writes a field");
+      }
+      if (ts.isDeleteExpression(n)) bad(n, "deletes a field");
+      if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && classes.includes(n.expression.text)) bad(n, "creates a tracked object");
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && traced.has(n.expression.text)) bad(n, `calls traced ${n.expression.text}`);
+      ts.forEachChild(n, visit);
+    };
+    if (fn.body) visit(fn.body);
+  };
+
   const addRange = (start: number, end: number, anchor: string): number => {
     ranges.push({ id: ranges.length, start, end, anchor });
     return ranges.length - 1;
@@ -179,6 +209,10 @@ export function transform(name: string, source: string, opts: { directives?: boo
     const start = fn.getStart(sf);
     const params = fn.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : []));
     const isAction = take(lineOf(start), ["action"]).length > 0;
+    if (take(lineOf(start), ["inline"]).length > 0) {
+      if (isAction) throw new Error(`transform: ${fname} is both @action and @inline`);
+      return checkInline(fn, fname);
+    }
     const spanId = spans.length;
     spans.push({ id: spanId, name: fname, kind: isAction ? "action" : "call", range: addRange(start, fn.end, fname), params });
     if (isAction) actions.push(fname);

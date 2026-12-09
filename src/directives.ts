@@ -2,6 +2,7 @@ export type Directive =
   | { kind: "action"; line: number }
   | { kind: "step"; line: number; text: string }
   | { kind: "fold"; line: number }
+  | { kind: "inline"; line: number }
   | {
       kind: "role" | "region";
       line: number;
@@ -22,6 +23,7 @@ const BINDING = /^(\w+)\s*=\s*(\w+)\[(.+?)(?:\.\.(.+?))?([\])])$/;
 function parse(name: string, rest: string, srcLine: number): Pending {
   const where = `directive @${name} on line ${srcLine + 1}`;
   if (name === "fold") return { kind: "fold" };
+  if (name === "inline") return { kind: "inline" };
   if (name === "step") {
     const m = /^"(.*)"$/.exec(rest);
     if (!m) throw new Error(`${where}: expected a quoted caption`);

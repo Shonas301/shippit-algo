@@ -12,6 +12,7 @@ export class Tree {
   root: Node | null = null
 }
 
+// @inline
 function height(n: Node | null): number {
   return n ? n.height : 0
 }
