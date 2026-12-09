@@ -51,10 +51,18 @@ export class Store {
         this.rmEl(op.at);
         return;
       case "set":
-        this.put(op.at, op.v);
+        if (op.item) this.place(op.at, op.item);
+        else this.put(op.at, op.v);
         return;
       case "swap":
         this.swap(op.a, op.b);
+        return;
+      case "move":
+        this.place(op.to, this.item(op.from));
+        this.place(op.from, op.echo);
+        return;
+      case "ins":
+        this.insert(op.at, op.item);
         return;
       default:
         throw new Error(`store: op ${op.o} is not in spike 1`);
@@ -78,10 +86,18 @@ export class Store {
         this.addEl(op.at, op.cls, op.was);
         return;
       case "set":
-        this.put(op.at, op.was);
+        if (op.prev) this.place(op.at, op.prev);
+        else this.put(op.at, op.was);
         return;
       case "swap":
         this.swap(op.a, op.b);
+        return;
+      case "move":
+        this.place(op.from, this.item(op.to));
+        this.place(op.to, op.was);
+        return;
+      case "ins":
+        this.remove(op.at);
         return;
       default:
         throw new Error(`store: op ${op.o} is not in spike 1`);
@@ -100,12 +116,45 @@ export class Store {
     return el;
   }
 
-  private item(at: Loc): Item {
+  // where an item sits, by id, across every seq
+  locate(id: string): Loc | null {
+    for (const [s, st] of Object.entries(this.structs)) {
+      if (st.shape !== "seq") continue;
+      const k = st.items.findIndex((i) => i.id === id);
+      if (k >= 0) return { s, k };
+    }
+    return null;
+  }
+
+  item(at: Loc): Item {
     const st = this.struct(at.s);
     if (st.shape !== "seq") throw new Error(`store: ${at.s} is not a seq`);
     const it = st.items[at.k as number];
     if (!it) throw new Error(`store: no slot ${fmt(at)}`);
     return it;
+  }
+
+  private items(at: Loc): Item[] {
+    const st = this.struct(at.s);
+    if (st.shape !== "seq") throw new Error(`store: ${at.s} is not a seq`);
+    return st.items;
+  }
+
+  private place(at: Loc, item: Item): void {
+    this.item(at);
+    this.items(at)[at.k as number] = structuredClone(item);
+  }
+
+  private insert(at: Loc, item: Item): void {
+    const items = this.items(at);
+    const k = at.k as number;
+    if (!Number.isInteger(k) || k < 0 || k > items.length) throw new Error(`store: can't insert at ${fmt(at)}`);
+    items.splice(k, 0, structuredClone(item));
+  }
+
+  private remove(at: Loc): void {
+    this.item(at);
+    this.items(at).splice(at.k as number, 1);
   }
 
   private addEl(at: Loc, cls: string, v: Record<string, Val>): void {

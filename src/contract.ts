@@ -12,7 +12,7 @@ export type Val =
   | { $range: { s: StructId; from: number; to: number } } // half-open
   | { $opaque: string };
 
-export type Item = { id: string; v: Val };
+export type Item = { id: string; v: Val; echo?: true }; // echo: what a moved item left behind
 export type Fields = Record<string, Val>;
 
 export type Struct =
@@ -27,11 +27,11 @@ export type Op =
   | { o: "drop"; s: StructId; was: Struct }
   | { o: "add"; at: Loc; cls: string; v: Fields }
   | { o: "rm"; at: Loc; cls: string; was: Fields }
-  | { o: "set"; at: Loc; v: Val; was?: Val; from?: Loc } // no `was`: the key was absent
+  | { o: "set"; at: Loc; v: Val; was?: Val; from?: Loc; item?: Item; prev?: Item } // no `was`: the key was absent. item: the slot's item is replaced
   | { o: "swap"; a: Loc; b: Loc }
   | { o: "ins"; at: Loc; item: Item }
   | { o: "del"; at: Loc; was: Item }
-  | { o: "move"; from: Loc; to: Loc };
+  | { o: "move"; from: Loc; to: Loc; was: Item; echo: Item }; // seq slots: `to` loses `was`, `from` gets `echo`
 
 export type Step = {
   at: number; // range id
