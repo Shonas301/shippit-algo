@@ -83,7 +83,7 @@ describe("the three-statement swap", () => {
     expect(run(true).map((o) => o.o)).toEqual(["swap", "swap"]);
   });
 
-  it("unfolded, each pair is a move and the item coming back from t", () => {
-    expect(run(false).map((o) => o.o)).toEqual(["move", "set", "move", "set"]);
+  it("unfolded, each pair is three moves: up into t, across, and t put down", () => {
+    expect(run(false).map((o) => o.o)).toEqual(["move", "move", "move", "move", "move", "move"]);
   });
 });

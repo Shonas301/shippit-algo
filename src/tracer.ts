@@ -43,6 +43,7 @@ export class Tracer {
   private echoes = 0;
   private sliced = 0;
   private dead = new Set<StructId>();
+  private homes = new Map<string, Loc>(); // item id → the local that is its only home
 
   constructor(
     private defs: SpanDef[],
@@ -139,6 +140,7 @@ export class Tracer {
     this.open(this.def(def).range, "exit", false);
     if (live.anno) this.emit({ o: "drop", s: live.anno, was: structuredClone(this.store.struct(live.anno)) });
     this.emit({ o: "drop", s: live.inst.frame, was: structuredClone(this.store.struct(live.inst.frame)) });
+    for (const [id, loc] of this.homes) if (loc.s === live.inst.frame) this.homes.delete(id); // a held item goes with its frame
     for (const s of live.owned) {
       this.emit({ o: "drop", s, was: structuredClone(this.store.struct(s)) });
       this.seqs.delete(s);
@@ -326,7 +328,17 @@ export class Tracer {
 
   private diffLocals(locals: Record<string, unknown>): void {
     const frame = this.need().inst.frame;
-    for (const [name, raw] of Object.entries(locals)) this.setIfChanged({ s: frame, k: name }, this.encode(raw));
+    for (const [name, raw] of Object.entries(locals)) {
+      const at: Loc = { s: frame, k: name };
+      const v = this.encode(raw);
+      const held = this.store.heldBy(at);
+      if (held && !same(v, this.store.get(at))) {
+        // the local was given another value: the item it held is gone
+        this.emit({ o: "del", at, was: structuredClone(held) });
+        this.homes.delete(held.id);
+      }
+      this.setIfChanged(at, v);
+    }
   }
 
   private setIfChanged(at: Loc, v: Val): void {
@@ -408,15 +420,22 @@ export class Tracer {
   private place(at: Loc, v: Val, tok: Token | undefined): void {
     const cur = this.store.item(at);
     if (tok && tok.id !== cur.id) {
-      const from = this.store.locate(tok.id);
-      if (from && same(this.store.get(from), v)) {
-        // move-on-write: the item leaves an echo of its value behind
-        const echo: Item = { id: `${from.s}~${++this.echoes}`, v, echo: true };
-        this.emit({ o: "move", from, to: at, was: structuredClone(cur), echo });
+      const from = this.store.locate(tok.id) ?? this.homes.get(tok.id);
+      const there = from && (this.homes.has(tok.id) ? this.store.heldBy(from)?.v : this.store.get(from));
+      if (from && same(there, v)) {
+        this.lift(at);
+        const was = structuredClone(this.store.item(at));
+        if (this.homes.delete(tok.id)) {
+          // the item comes back out of the local that held it
+          this.emit({ o: "move", from, to: at, was });
+        } else {
+          // move-on-write: the item leaves an echo of its value behind
+          this.emit({ o: "move", from, to: at, was, echo: { id: `${from.s}~${++this.echoes}`, v, echo: true } });
+        }
         return;
       }
       if (!from && same(tok.v, v)) {
-        // the item was only held by a local; it comes back
+        // the item was only in this statement's queue; it comes back
         this.emit({ o: "set", at, v, was: cur.v, item: structuredClone(tok), prev: structuredClone(cur) });
         return;
       }
@@ -425,16 +444,52 @@ export class Tracer {
     this.setIfChanged(at, v);
   }
 
-  // a move, then the displaced item written into the slot it left, read as one swap
+  // before a slot is overwritten: if a local of this frame still holds the slot's item, the item goes to that
+  // local and the slot keeps an echo. the frame mirror is as of the last marker, so a binding made in this
+  // same statement does not count
+  private lift(at: Loc): void {
+    const cur = this.store.item(at);
+    const live = this.top();
+    if (cur.echo || !live) return;
+    for (const [name, h] of live.shadow) {
+      const to: Loc = { s: live.inst.frame, k: name };
+      if (h.item?.id !== cur.id || this.store.heldBy(to) || !same(this.store.get(to), this.encode(h.v))) continue;
+      this.emit({ o: "move", from: at, to, echo: { id: `${at.s}~${++this.echoes}`, v: cur.v, echo: true } });
+      this.homes.set(cur.id, to);
+      return;
+    }
+  }
+
+  // an exchange of two slots, read as one swap. two spellings: a move then the displaced item set back from
+  // the queue (the destructuring swap), or lift to a local, move, and the local put down (through a temp)
   private fuse(ops: Op[]): void {
+    const clear = (lo: number, hi: number, ...ls: Loc[]): boolean =>
+      !ops.slice(lo + 1, hi).some((o) => ls.some((l) => touches(o, l)));
+    const order = (x: Loc, y: Loc): [Loc, Loc] =>
+      (x.s === y.s ? (x.k as number) <= (y.k as number) : x.s < y.s) ? [x, y] : [y, x];
     for (let m = 0; m < ops.length; m++) {
       const mv = ops[m];
-      if (mv.o !== "move") continue;
-      const n = ops.findIndex(
-        (o, x) => x > m && o.o === "set" && o.item?.id === mv.was.id && o.prev?.id === mv.echo.id && sameLoc(o.at, mv.from),
+      if (mv.o !== "move" || !mv.echo) continue;
+      if (mv.was) {
+        const n = ops.findIndex(
+          (o, x) => x > m && o.o === "set" && o.item?.id === mv.was?.id && o.prev?.id === mv.echo?.id && sameLoc(o.at, mv.from),
+        );
+        if (n < 0 || !clear(m, n, mv.from, mv.to)) continue;
+        const [a, b] = order(mv.from, mv.to);
+        ops.splice(n, 1);
+        ops[m] = { o: "swap", a, b };
+        continue;
+      }
+      // mv is a lift: slot A → local
+      const n = ops.findIndex((o, x) => x > m && o.o === "move" && sameLoc(o.to, mv.from) && o.was?.id === mv.echo?.id && !!o.echo);
+      const fill = ops[n];
+      if (n < 0 || fill.o !== "move") continue;
+      const q = ops.findIndex(
+        (o, x) => x > n && o.o === "move" && sameLoc(o.from, mv.to) && sameLoc(o.to, fill.from) && o.was?.id === fill.echo?.id,
       );
-      if (n < 0 || ops.slice(m + 1, n).some((o) => touches(o, mv.from) || touches(o, mv.to))) continue;
-      const [a, b] = [mv.from, mv.to].sort((x, y) => (x.s === y.s ? (x.k as number) - (y.k as number) : x.s < y.s ? -1 : 1));
+      if (q < 0 || !clear(m, n, mv.from, fill.from, mv.to) || !clear(n, q, mv.from, fill.from, mv.to)) continue;
+      const [a, b] = order(mv.from, fill.from);
+      ops.splice(q, 1);
       ops.splice(n, 1);
       ops[m] = { o: "swap", a, b };
     }

@@ -18,7 +18,7 @@ export type Fields = Record<string, Val>;
 export type Struct =
   | { shape: "seq"; items: Item[] }
   | { shape: "nodes"; els: Record<string, { cls: string; f: Fields }> }
-  | { shape: "vars"; vals: Fields };
+  | { shape: "vars"; vals: Fields; held?: Record<string, Item> }; // held: an item whose only home is that local
 
 export type Snapshot = Record<StructId, Struct>;
 
@@ -31,7 +31,8 @@ export type Op =
   | { o: "swap"; a: Loc; b: Loc }
   | { o: "ins"; at: Loc; item: Item }
   | { o: "del"; at: Loc; was: Item }
-  | { o: "move"; from: Loc; to: Loc; was: Item; echo: Item }; // seq slots: `to` loses `was`, `from` gets `echo`
+  // between seq slots and locals. a seq `to` loses `was`, a seq `from` gets `echo`; a local only holds or lets go
+  | { o: "move"; from: Loc; to: Loc; was?: Item; echo?: Item };
 
 export type Step = {
   at: number; // range id

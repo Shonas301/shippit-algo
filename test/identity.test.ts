@@ -27,11 +27,28 @@ describe("identity follows the source's dataflow", () => {
     expect(ids(run(QUICKSORT, "quicksort", [1, 1]))).toEqual(["a:1", "a:0"]);
   });
 
-  it("insertion sort shifts are moves and the key comes back from its local", () => {
+  it("insertion sort lifts the key into its local, shifts, and puts the key down", () => {
     const t = run(INSERTION, "insertionSort", [3, 1, 2]);
     expect(ids(t)).toEqual(["a:1", "a:2", "a:0"]);
-    expect(allOps(t).filter((o) => o.o === "move").length).toBe(2);
-    expect(allOps(t).flatMap((o) => (o.o === "set" && o.item ? [o.item.id] : []))).toEqual(["a:1", "a:2"]);
+    const moves = allOps(t).flatMap((o) => (o.o === "move" ? [o] : []));
+    const isKey = (s: string): boolean => s.startsWith("frame");
+    const kinds = moves.map((m) => (isKey(m.to.s) ? "lift" : isKey(m.from.s) ? "down" : "shift"));
+    expect(kinds).toEqual(["lift", "shift", "down", "lift", "shift", "down"]);
+    expect(moves.filter((m) => isKey(m.to.s)).every((m) => m.to.k === "key")).toBe(true);
+  });
+
+  it("a held item is in its local's frame, and nowhere else, until it is put down", () => {
+    const p = new Player(run(INSERTION, "insertionSort", [3, 1, 2]));
+    let seen = 0;
+    while (p.next()) {
+      const held = Object.values(p.store.structs).flatMap((st) => (st.shape === "vars" ? Object.values(st.held ?? {}) : []));
+      const a = p.store.struct("a");
+      for (const h of held) {
+        seen++;
+        expect(a.shape === "seq" && a.items.some((i) => i.id === h.id)).toBe(false);
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 
   it("an echo stands in the gap during a shift and is gone at the end", () => {

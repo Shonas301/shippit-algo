@@ -121,14 +121,33 @@ export function conformance(c: Case): void {
       });
     }
 
-    it("7b conservation: item ids are unique across every seq after every step", () => {
+    // every item id that is somewhere: in a seq, or held by a local
+    const everywhere = (p: Player): string[] =>
+      Object.values(p.store.structs).flatMap((st) =>
+        st.shape === "seq" ? st.items.map((i) => i.id) : st.shape === "vars" ? Object.values(st.held ?? {}).map((i) => i.id) : [],
+      );
+
+    it("7b conservation: item ids are unique across every seq and local after every step", () => {
       for (const run of record(c, true).runs) {
         const p = new Player(run.trace);
         for (let n = 0; p.next(); n++) {
-          const ids = Object.values(p.store.structs).flatMap((st) => (st.shape === "seq" ? st.items.map((i) => i.id) : []));
+          const ids = everywhere(p);
           expect(new Set(ids).size, `step ${n}`).toBe(ids.length);
         }
       }
     });
+
+    if (c.oracle) {
+      it.each([true, false])("7c nothing vanishes: every item is somewhere after every step (directives %s)", (directives) => {
+        for (const run of record(c, directives).runs) {
+          const p = new Player(run.trace);
+          const start = everywhere(p).filter((id) => !id.includes("~"));
+          for (let n = 0; p.next(); n++) {
+            const now = new Set(everywhere(p));
+            expect(start.filter((id) => !now.has(id)), `step ${n}`).toEqual([]);
+          }
+        }
+      });
+    }
   });
 }

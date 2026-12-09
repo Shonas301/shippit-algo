@@ -57,7 +57,7 @@ describe("store", () => {
 
   it("is loud about what it can't do", () => {
     const store = Store.from(base());
-    expect(() => store.apply({ o: "del", at: { s: "a", k: 0 }, was: { id: "a:0", v: 5 } })).toThrow("not in spike 1");
+    expect(() => store.apply({ o: "move", from: { s: "a", k: 0 }, to: { s: "a", k: 1 } })).toThrow("needs an item to leave there");
     expect(() => store.apply({ o: "set", at: { s: "nope", k: 0 }, v: 1 })).toThrow("no structure nope");
     expect(() => store.apply({ o: "set", at: { s: "a", k: 9 }, v: 1 })).toThrow("no slot a[9]");
     expect(() => store.apply({ o: "new", s: "a", shape: "seq" })).toThrow("already exists");
@@ -68,5 +68,36 @@ describe("store", () => {
       a: [5, 3],
       nodes: { n1: { cls: "Node", f: { key: 7, left: null } } },
     });
+  });
+
+  it("a local can be an item's only home: lift, put down, and both undo", () => {
+    const store = Store.from({ ...base(), f: { shape: "vars", vals: { t: 5 } } });
+    const before = store.snapshot();
+    const lift: Op = { o: "move", from: { s: "a", k: 0 }, to: { s: "f", k: "t" }, echo: { id: "a~1", v: 5, echo: true } };
+    const down: Op = { o: "move", from: { s: "f", k: "t" }, to: { s: "a", k: 1 }, was: { id: "a:1", v: 3 } };
+    store.apply(lift);
+    expect(store.heldBy({ s: "f", k: "t" })).toEqual({ id: "a:0", v: 5 });
+    expect(store.item({ s: "a", k: 0 })).toEqual({ id: "a~1", v: 5, echo: true });
+    expect(() => store.apply(lift)).toThrow("already holds an item");
+    store.apply(down);
+    expect(store.item({ s: "a", k: 1 })).toEqual({ id: "a:0", v: 5 });
+    expect(store.struct("f")).toEqual({ shape: "vars", vals: { t: 5 } });
+    store.undo(down);
+    store.undo(lift);
+    expect(store.snapshot()).toEqual(before);
+  });
+
+  it("del drops a held item or a seq slot, and undoes", () => {
+    const store = Store.from({ ...base(), f: { shape: "vars", vals: { t: 5 }, held: { t: { id: "x", v: 5 } } } });
+    const before = store.snapshot();
+    const ops: Op[] = [
+      { o: "del", at: { s: "f", k: "t" }, was: { id: "x", v: 5 } },
+      { o: "del", at: { s: "a", k: 0 }, was: { id: "a:0", v: 5 } },
+    ];
+    for (const op of ops) store.apply(op);
+    expect(store.heldBy({ s: "f", k: "t" })).toBeUndefined();
+    expect(project(store.snapshot()).a).toEqual([3]);
+    for (const op of ops.reverse()) store.undo(op);
+    expect(store.snapshot()).toEqual(before);
   });
 });

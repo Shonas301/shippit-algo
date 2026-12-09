@@ -70,10 +70,31 @@ describe("tracer: seq", () => {
       return t;
     };
     const apart = run(false).steps.flatMap((s) => s.ops).filter((o) => o.o === "move" || ("at" in o && o.at.s === "a"));
-    expect(apart.map((o) => o.o)).toEqual(["move", "set"]);
+    // lifted into tmp, the other slides over, tmp is put down
+    expect(apart.map((o) => o.o)).toEqual(["move", "move", "move"]);
+    expect(apart[0]).toEqual({ o: "move", from: { s: "a", k: 0 }, to: { s: "frame0", k: "tmp" }, echo: { id: "a~1", v: 5, echo: true } });
+    expect(apart[2]).toEqual({ o: "move", from: { s: "frame0", k: "tmp" }, to: { s: "a", k: 1 }, was: { id: "a~2", v: 3, echo: true } });
     const folded = run(true).steps.flatMap((s) => s.ops).filter((o) => o.o === "swap");
     expect(folded).toEqual([{ o: "swap", a: { s: "a", k: 0 }, b: { s: "a", k: 1 } }]);
     expect(run(true).real()).toEqual(run(false).real());
+  });
+
+  it("a held item is dropped when its local is given another value", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    let tmp = t.bind("tmp", xe(t, a, 0)) as number;
+    t.at(2, { tmp });
+    a[0] = xe(t, a, 1);
+    t.at(3, { tmp });
+    tmp = t.bind("tmp", t.xn(9)) as number;
+    t.at(4, { tmp });
+    t.exit(0);
+    t.finish();
+    const dels = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "del");
+    expect(dels).toEqual([{ o: "del", at: { s: "frame0", k: "tmp" }, was: { id: "a:0", v: 5 } }]);
   });
 
   it("a computed write keeps the slot's item", () => {

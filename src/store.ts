@@ -58,14 +58,15 @@ export class Store {
         this.swap(op.a, op.b);
         return;
       case "move":
-        this.place(op.to, this.item(op.from));
-        this.place(op.from, op.echo);
+        this.give(op.to, this.take(op.from, op.echo));
         return;
       case "ins":
         this.insert(op.at, op.item);
         return;
-      default:
-        throw new Error(`store: op ${op.o} is not in spike 1`);
+      case "del":
+        if (this.struct(op.at.s).shape === "seq") this.remove(op.at);
+        else this.take(op.at);
+        return;
     }
   }
 
@@ -93,14 +94,15 @@ export class Store {
         this.swap(op.a, op.b);
         return;
       case "move":
-        this.place(op.from, this.item(op.to));
-        this.place(op.to, op.was);
+        this.give(op.from, this.take(op.to, op.was));
         return;
       case "ins":
         this.remove(op.at);
         return;
-      default:
-        throw new Error(`store: op ${op.o} is not in spike 1`);
+      case "del":
+        if (this.struct(op.at.s).shape === "seq") this.insert(op.at, op.was);
+        else this.give(op.at, op.was);
+        return;
     }
   }
 
@@ -138,6 +140,37 @@ export class Store {
     const st = this.struct(at.s);
     if (st.shape !== "seq") throw new Error(`store: ${at.s} is not a seq`);
     return st.items;
+  }
+
+  // the item a local holds, if any
+  heldBy(at: Loc): Item | undefined {
+    const st = this.struct(at.s);
+    return st.shape === "vars" ? st.held?.[at.k as string] : undefined;
+  }
+
+  // takes the item out of a place. a seq slot gets `left` in its stead; a local just lets go
+  private take(at: Loc, left?: Item): Item {
+    const st = this.struct(at.s);
+    if (st.shape === "seq") {
+      const it = this.item(at);
+      if (!left) throw new Error(`store: taking ${fmt(at)} needs an item to leave there`);
+      this.place(at, left);
+      return it;
+    }
+    if (st.shape !== "vars") throw new Error(`store: ${fmt(at)} can't hold an item`);
+    const it = st.held?.[at.k as string];
+    if (!it || !st.held) throw new Error(`store: ${fmt(at)} holds no item`);
+    delete st.held[at.k as string];
+    if (!Object.keys(st.held).length) delete st.held;
+    return it;
+  }
+
+  private give(at: Loc, item: Item): void {
+    const st = this.struct(at.s);
+    if (st.shape === "seq") return this.place(at, item);
+    if (st.shape !== "vars") throw new Error(`store: ${fmt(at)} can't hold an item`);
+    if (st.held?.[at.k as string]) throw new Error(`store: ${fmt(at)} already holds an item`);
+    (st.held ??= {})[at.k as string] = structuredClone(item);
   }
 
   private place(at: Loc, item: Item): void {
