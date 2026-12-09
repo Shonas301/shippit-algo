@@ -23,6 +23,7 @@ function runStub(code: string): Record<string, unknown> {
     new: (cls: new (...a: unknown[]) => object, args: unknown[]) => new cls(...args),
     xe: (o: Record<PropertyKey, unknown>, k: PropertyKey) => o[k],
     xv: (_: string, v: unknown) => v,
+    xt: (o: unknown) => o,
     xn: (v: unknown) => v,
     bind: (_: string, v: unknown) => v,
   };
@@ -131,7 +132,7 @@ describe("transform: transfers", () => {
   });
 
   it("a destructuring swap pairs each target with its source", () => {
-    expect(code("  [a[i], a[j]] = [a[j], a[i]]")).toContain("[a[i], a[j]] = [$.xe(a, j), $.xe(a, i)]");
+    expect(code("  [a[i], a[j]] = [a[j], a[i]]")).toContain("[$.xt(a)[i], $.xt(a)[j]] = [$.xe(a, j), $.xe(a, i)]");
   });
 
   it("a local written back", () => {
@@ -149,7 +150,8 @@ describe("transform: transfers", () => {
   it("computed writes and calls are not transfers", () => {
     const out = code("  a[i] = a[j] + 1\n  const p = f(a, i, j, c)");
     expect(out).toContain("a[i] = a[j] + 1");
-    expect(out).toContain("const p = f(a, i, j, c)");
+    // a computed binding is still marked, with no token, so the local stops holding an item
+    expect(out).toContain('const p = $.bind("p", $.xn(f(a, i, j, c)))');
     expect(out).not.toContain("$.xe");
   });
 

@@ -186,7 +186,14 @@ export class Tracer {
     return v;
   }
 
-  // a local bound from a transfer now holds that item
+  // a destructuring target: one that is not a tracked seq drops the token meant for it
+  xt(obj: unknown): unknown {
+    const loc = typeof obj === "object" && obj !== null ? this.locs.get(obj) : undefined;
+    if (!loc || !this.seqs.has(loc.s)) this.need().pending.shift();
+    return obj;
+  }
+
+  // a local bound from a transfer now holds that item; bound from anything else, none
   bind(name: string, v: unknown): unknown {
     const live = this.need();
     live.shadow.set(name, { item: live.pending.shift() ?? null, v });

@@ -60,4 +60,23 @@ describe("identity follows the source's dataflow", () => {
     expect(made).toBeGreaterThan(0);
     expect(dropped).toBe(made);
   });
+
+  it("a local rebound to an equal computed value no longer holds the item", () => {
+    const src = `/** @action */
+export function f(a: number[]): void {
+  let x = a[0]
+  x = 2 + 3
+  a[1] = x
+}`;
+    expect(ids(run(src, "f", [5, 9]))).toEqual(["a:0", "a:1"]);
+  });
+
+  it("a destructuring target off the seq uses up its own token", () => {
+    const src = `/** @action */
+export function g(a: number[]): void {
+  const b = [0]
+  ;[b[0], a[1]] = [a[2], a[3]]
+}`;
+    expect(ids(run(src, "g", [1, 2, 7, 7]))).toEqual(["a:0", "a:3", "a:2", "a~1"]);
+  });
 });

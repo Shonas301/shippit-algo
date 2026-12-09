@@ -134,9 +134,10 @@ export function transform(name: string, source: string, opts: { directives?: boo
     edits.push({ pos: e.end, text: ")" });
   };
 
+  // every binding of a local is marked, transfer or not: a computed value must clear what the local held
   const bindDecls = (list: ts.VariableDeclarationList, ctx: Ctx): void => {
     for (const d of list.declarations) {
-      if (ts.isIdentifier(d.name) && d.initializer && isSource(d.initializer, ctx)) bindTo(d.name.text, d.initializer, ctx);
+      if (ts.isIdentifier(d.name) && d.initializer) bindTo(d.name.text, d.initializer, ctx);
     }
   };
 
@@ -147,7 +148,7 @@ export function transform(name: string, source: string, opts: { directives?: boo
     const e = stmt.expression;
     if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
     const { left, right } = e;
-    if (ts.isIdentifier(left) && isSource(right, ctx)) return bindTo(left.text, right, ctx);
+    if (ts.isIdentifier(left)) return bindTo(left.text, right, ctx);
     if (ts.isElementAccessExpression(left) && isSource(right, ctx)) return wrapSource(right, ctx);
     if (
       ts.isArrayLiteralExpression(left) &&
@@ -157,6 +158,12 @@ export function transform(name: string, source: string, opts: { directives?: boo
       right.elements.some((s) => isSource(s, ctx))
     ) {
       for (const s of right.elements) wrapSource(s, ctx);
+      // a target off a tracked seq must still use up its token
+      for (const t of left.elements) {
+        const obj = (t as ts.ElementAccessExpression).expression;
+        edits.push({ pos: obj.getStart(sf), text: "$.xt(" });
+        edits.push({ pos: obj.end, text: ")" });
+      }
     }
   };
 
