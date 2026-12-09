@@ -3,7 +3,7 @@ import type { Op, Trace } from "../src/contract";
 import { Player } from "../src/player";
 import { Session } from "../src/session";
 import { transform } from "../src/transform";
-import { INSERTION, muteExpectedWarn, QUICKSORT, REVERSE } from "./cases";
+import { INSERTION, MERGE, muteExpectedWarn, QUICKSORT, REVERSE } from "./cases";
 
 // partition's `smaller` warn is expected; see muteExpectedWarn
 muteExpectedWarn();
@@ -50,5 +50,14 @@ describe("identity follows the source's dataflow", () => {
     const want = ["a:4", "a:3", "a:2", "a:1", "a:0"];
     expect(ids(run(REVERSE, "reverse", [1, 2, 3, 4, 5], true))).toEqual(want);
     expect(ids(run(REVERSE, "reverse", [1, 2, 3, 4, 5], false))).toEqual(want);
+  });
+
+  it("merge sort's slices take the items and give them back", () => {
+    const t = run(MERGE, "mergeSort", [3, 1, 2]);
+    expect(ids(t)).toEqual(["a:1", "a:2", "a:0"]);
+    const made = allOps(t).filter((o) => o.o === "new" && o.s.startsWith("a/")).length;
+    const dropped = allOps(t).filter((o) => o.o === "drop" && o.s.startsWith("a/")).length;
+    expect(made).toBeGreaterThan(0);
+    expect(dropped).toBe(made);
   });
 });

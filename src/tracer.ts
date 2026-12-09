@@ -13,6 +13,7 @@ type Live = {
   resume: number;
   pending: Token[]; // one per evaluated transfer position, this frame, this statement
   shadow: Map<string, { item: Token; v: unknown }>; // the item each local holds
+  owned: StructId[]; // seqs this frame sliced; dropped on its exit
 };
 
 const key = (l: Loc): string => `${l.s}|${l.k ?? ""}|${l.f ?? ""}`;
@@ -40,6 +41,8 @@ export class Tracer {
   private nodes = new Map<string, Record<string, unknown>>();
   private warned = new Set<string>();
   private echoes = 0;
+  private sliced = 0;
+  private dead = new Set<StructId>();
 
   constructor(
     private defs: SpanDef[],
@@ -55,27 +58,7 @@ export class Tracer {
       shape: "seq",
       items: target.map((v, i) => ({ id: `${name}:${i}`, v: this.encode(v) })),
     };
-    const proxy = new Proxy(target, {
-      get: (t, p, r) => {
-        const k = index(p);
-        if (k !== null) this.read({ s: name, k });
-        return Reflect.get(t, p, r);
-      },
-      set: (t, p, v) => {
-        const k = index(p);
-        if (k === null || k >= t.length) {
-          throw new Error(`tracer: writing ${String(p)} on seq ${name} is not in spike 1`);
-        }
-        t[k] = v;
-        this.write({ s: name, k });
-        this.place({ s: name, k }, this.encode(v), this.top()?.pending.shift());
-        return true;
-      },
-    });
-    this.seqs.set(name, target);
-    this.locs.set(target, { s: name });
-    this.locs.set(proxy, { s: name });
-    return proxy;
+    return this.track(name, target);
   }
 
   new(cls: Ctor, args: unknown[]): object {
@@ -115,7 +98,7 @@ export class Tracer {
     const scope = args.flatMap((a) => (a !== null && typeof a === "object" && "$ref" in a ? [a.$ref] : []));
     const inst: SpanInst = { id, parent: parent ? parent.inst.id : null, def, args, scope, frame };
     this.spans.push(inst);
-    this.stack.push({ inst, annos: [], anno: null, resume: -1, pending: [], shadow: new Map() });
+    this.stack.push({ inst, annos: [], anno: null, resume: -1, pending: [], shadow: new Map(), owned: [] });
     this.open(this.def(def).range, "enter", false);
     this.emit({ o: "new", s: frame, shape: "vars" });
     for (const [name, v] of Object.entries(params)) {
@@ -156,6 +139,11 @@ export class Tracer {
     this.open(this.def(def).range, "exit", false);
     if (live.anno) this.emit({ o: "drop", s: live.anno, was: structuredClone(this.store.struct(live.anno)) });
     this.emit({ o: "drop", s: live.inst.frame, was: structuredClone(this.store.struct(live.inst.frame)) });
+    for (const s of live.owned) {
+      this.emit({ o: "drop", s, was: structuredClone(this.store.struct(s)) });
+      this.seqs.delete(s);
+      this.dead.add(s);
+    }
     this.stack.pop();
     this.tick++;
     this.close();
@@ -344,11 +332,69 @@ export class Tracer {
 
   private settle(c: Open): void {
     for (const loc of c.step.writes) {
-      if (this.seqs.has(loc.s)) continue; // seq writes were placed as they happened
+      if (this.seqs.has(loc.s) || this.dead.has(loc.s)) continue; // seq writes were placed as they happened
       const target = this.nodes.get(loc.k as string);
       if (!target) throw new Error(`tracer: write to an unknown element ${key(loc)}`);
       this.setIfChanged(loc, this.encode(target[loc.f as string]));
     }
+  }
+
+  private track<T>(name: StructId, target: T[]): T[] {
+    const proxy = new Proxy(target, {
+      get: (t, p, r) => {
+        this.alive(name);
+        if (p === "slice") return (start?: number, end?: number) => this.slice(name, start, end);
+        const k = index(p);
+        if (k !== null) this.read({ s: name, k });
+        return Reflect.get(t, p, r);
+      },
+      set: (t, p, v) => {
+        this.alive(name);
+        const k = index(p);
+        if (k === null || k >= t.length) {
+          throw new Error(`tracer: writing ${String(p)} on seq ${name} is not in spike 1`);
+        }
+        t[k] = v;
+        this.write({ s: name, k });
+        this.place({ s: name, k }, this.encode(v), this.top()?.pending.shift());
+        return true;
+      },
+    });
+    this.seqs.set(name, target as unknown[]);
+    this.locs.set(target, { s: name });
+    this.locs.set(proxy, { s: name });
+    return proxy;
+  }
+
+  private alive(name: StructId): void {
+    if (this.dead.has(name)) throw new Error(`tracer: seq ${name} was used after the frame that sliced it exited`);
+  }
+
+  // a.slice() moves the items into a new seq owned by this frame; the source keeps echoes
+  private slice(src: StructId, start?: number, end?: number): unknown[] {
+    const live = this.need();
+    const values = this.seqs.get(src) as unknown[];
+    const len = values.length;
+    const norm = (x: number | undefined, d: number): number =>
+      x === undefined ? d : x < 0 ? Math.max(len + Math.trunc(x), 0) : Math.min(Math.trunc(x), len);
+    const from = norm(start, 0);
+    const to = norm(end, len);
+    const name = `${src}/${++this.sliced}`;
+    this.emit({ o: "new", s: name, shape: "seq" });
+    const target: unknown[] = [];
+    const proxy = this.track(name, target);
+    for (let k = from; k < to; k++) {
+      this.read({ s: src, k });
+      const item = structuredClone(this.store.item({ s: src, k }));
+      const at: Loc = { s: name, k: target.length };
+      target.push(values[k]);
+      this.write(at);
+      this.emit({ o: "ins", at, item });
+      const echo: Item = { id: `${src}~${++this.echoes}`, v: item.v, echo: true };
+      this.emit({ o: "set", at: { s: src, k }, v: item.v, was: item.v, item: echo, prev: item });
+    }
+    live.owned.push(name);
+    return proxy;
   }
 
   // a seq write. a transfer carries its item there; a computed write keeps the slot's
