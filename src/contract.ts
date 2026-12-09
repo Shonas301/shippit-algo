@@ -27,7 +27,7 @@ export type Op =
   | { o: "drop"; s: StructId; was: Struct }
   | { o: "add"; at: Loc; cls: string; v: Fields }
   | { o: "rm"; at: Loc; cls: string; was: Fields }
-  | { o: "set"; at: Loc; v: Val; was?: Val; from?: Loc; item?: Item; prev?: Item } // no `was`: the key was absent. item: the slot's item is replaced
+  | { o: "set"; at: Loc; v: Val; was?: Val; item?: Item; prev?: Item } // no `was`: the key was absent. item: the slot's item is replaced
   | { o: "swap"; a: Loc; b: Loc }
   | { o: "ins"; at: Loc; item: Item }
   | { o: "del"; at: Loc; was: Item }

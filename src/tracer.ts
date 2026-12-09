@@ -17,6 +17,10 @@ type Live = {
 
 const key = (l: Loc): string => `${l.s}|${l.k ?? ""}|${l.f ?? ""}`;
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const sameLoc = (a: Loc, b: Loc): boolean => key(a) === key(b);
+const locsOf = (o: Op): Loc[] => (o.o === "move" ? [o.from, o.to] : o.o === "swap" ? [o.a, o.b] : "at" in o ? [o.at] : []);
+const touches = (o: Op, l: Loc): boolean =>
+  o.o === "ins" || o.o === "del" ? o.at.s === l.s : locsOf(o).some((x) => sameLoc(x, l));
 const index = (p: string | symbol): number | null =>
   typeof p === "string" && /^(0|[1-9]\d*)$/.test(p) ? Number(p) : null;
 
@@ -35,6 +39,7 @@ export class Tracer {
   private seqs = new Map<StructId, unknown[]>();
   private nodes = new Map<string, Record<string, unknown>>();
   private warned = new Set<string>();
+  private echoes = 0;
 
   constructor(
     private defs: SpanDef[],
@@ -63,6 +68,7 @@ export class Tracer {
         }
         t[k] = v;
         this.write({ s: name, k });
+        this.place({ s: name, k }, this.encode(v), this.top()?.pending.shift());
         return true;
       },
     });
@@ -312,6 +318,7 @@ export class Tracer {
     const c = this.cur;
     if (!c) return;
     this.settle(c);
+    this.fuse(c.step.ops);
     this.evalAnnos(c.step.span);
     this.cur = null;
     const s = c.step;
@@ -327,59 +334,56 @@ export class Tracer {
     for (const [name, raw] of Object.entries(locals)) this.setIfChanged({ s: frame, k: name }, this.encode(raw));
   }
 
-  private setIfChanged(at: Loc, v: Val, from?: Loc): void {
+  private setIfChanged(at: Loc, v: Val): void {
     const was = this.store.get(at);
     if (same(v, was)) return;
     const op: Op = { o: "set", at, v };
     if (was !== undefined) op.was = was;
-    if (from) op.from = from;
     this.emit(op);
   }
 
   private settle(c: Open): void {
-    const bySeq = new Map<StructId, number[]>();
     for (const loc of c.step.writes) {
-      if (this.seqs.has(loc.s)) {
-        bySeq.set(loc.s, [...(bySeq.get(loc.s) ?? []), loc.k as number]);
-        continue;
-      }
+      if (this.seqs.has(loc.s)) continue; // seq writes were placed as they happened
       const target = this.nodes.get(loc.k as string);
       if (!target) throw new Error(`tracer: write to an unknown element ${key(loc)}`);
       this.setIfChanged(loc, this.encode(target[loc.f as string]));
     }
-    for (const [s, ks] of bySeq) this.settleSeq(c, s, ks);
   }
 
-  private settleSeq(c: Open, s: StructId, written: number[]): void {
-    const real = (this.seqs.get(s) as unknown[]).map((v) => this.encode(v));
-    const st = this.store.struct(s);
-    if (st.shape !== "seq") throw new Error(`tracer: ${s} is not a seq`);
-    const pre = st.items.map((i) => i.v);
-    const changed = written.filter((k) => !same(real[k], pre[k]));
-    const readKs = c.step.reads.filter((l) => l.s === s).map((l) => l.k as number);
-
-    // source.get(k) = the slot whose pre-step item now sits at k
-    const source = new Map<number, number>();
-    const used = new Set<number>();
-    for (const k of changed) {
-      const r = readKs.find((r) => r !== k && !used.has(r) && same(pre[r], real[k]));
-      if (r !== undefined) {
-        source.set(k, r);
-        used.add(r);
+  // a seq write. a transfer carries its item there; a computed write keeps the slot's
+  private place(at: Loc, v: Val, tok: Token | undefined): void {
+    const cur = this.store.item(at);
+    if (tok && tok.id !== cur.id) {
+      const from = this.store.locate(tok.id);
+      if (from && same(this.store.get(from), v)) {
+        // move-on-write: the item leaves an echo of its value behind
+        const echo: Item = { id: `${from.s}~${++this.echoes}`, v, echo: true };
+        this.emit({ o: "move", from, to: at, was: structuredClone(cur), echo });
+        return;
+      }
+      if (!from && same(tok.v, v)) {
+        // the item was only held by a local; it comes back
+        this.emit({ o: "set", at, v, was: cur.v, item: structuredClone(tok), prev: structuredClone(cur) });
+        return;
       }
     }
+    // no token, the item onto its own slot, or a stale token
+    this.setIfChanged(at, v);
+  }
 
-    const done = new Set<number>();
-    for (const k of changed) {
-      if (done.has(k)) continue;
-      done.add(k);
-      const r = source.get(k);
-      if (r !== undefined && source.get(r) === k && !done.has(r)) {
-        done.add(r);
-        this.emit({ o: "swap", a: { s, k: Math.min(k, r) }, b: { s, k: Math.max(k, r) } });
-        continue;
-      }
-      this.setIfChanged({ s, k }, real[k], r !== undefined ? { s, k: r } : undefined);
+  // a move, then the displaced item written into the slot it left, read as one swap
+  private fuse(ops: Op[]): void {
+    for (let m = 0; m < ops.length; m++) {
+      const mv = ops[m];
+      if (mv.o !== "move") continue;
+      const n = ops.findIndex(
+        (o, x) => x > m && o.o === "set" && o.item?.id === mv.was.id && o.prev?.id === mv.echo.id && sameLoc(o.at, mv.from),
+      );
+      if (n < 0 || ops.slice(m + 1, n).some((o) => touches(o, mv.from) || touches(o, mv.to))) continue;
+      const [a, b] = [mv.from, mv.to].sort((x, y) => (x.s === y.s ? (x.k as number) - (y.k as number) : x.s < y.s ? -1 : 1));
+      ops.splice(n, 1);
+      ops[m] = { o: "swap", a, b };
     }
   }
 

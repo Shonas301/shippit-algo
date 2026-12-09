@@ -74,14 +74,16 @@ describe("quicksort trace", () => {
 describe("the three-statement swap", () => {
   const run = (directives: boolean): Op[] => {
     const s = new Session(transform("reverse", REVERSE, { directives }));
-    return allOps(s.run("reverse", [s.seq("a", [1, 2, 3, 4, 5])])).filter((o) => o.o === "swap" || (o.o === "set" && o.at.s === "a"));
+    return allOps(s.run("reverse", [s.seq("a", [1, 2, 3, 4, 5])])).filter(
+      (o) => o.o === "swap" || o.o === "move" || (o.o === "set" && o.at.s === "a"),
+    );
   };
 
   it("folded, it is swaps", () => {
     expect(run(true).map((o) => o.o)).toEqual(["swap", "swap"]);
   });
 
-  it("unfolded, it is sets", () => {
-    expect(run(false).map((o) => o.o)).toEqual(["set", "set", "set", "set"]);
+  it("unfolded, each pair is a move and the item coming back from t", () => {
+    expect(run(false).map((o) => o.o)).toEqual(["move", "set", "move", "set"]);
   });
 });

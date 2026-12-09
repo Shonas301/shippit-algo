@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpanDef } from "../src/contract";
 import { Tracer } from "../src/tracer";
 
+const xe = (t: Tracer, a: number[], k: number): number => t.xe(a, k) as number;
+
 const defs: SpanDef[] = [
   { id: 0, name: "outer", kind: "action", range: 100, params: [] },
   { id: 1, name: "inner", kind: "call", range: 101, params: [] },
@@ -14,7 +16,7 @@ describe("tracer: seq", () => {
     t.begin();
     t.enter(0, { a });
     t.at(1, { a });
-    [a[0], a[1]] = [a[1], a[0]];
+    [a[0], a[1]] = [xe(t, a, 1), xe(t, a, 0)];
     t.exit(0);
     t.finish();
     expect(t.steps.map((s) => s.kind)).toEqual(["enter", "stmt", "exit"]);
@@ -24,52 +26,95 @@ describe("tracer: seq", () => {
     expect(t.real()).toEqual({ a: [3, 5] });
   });
 
-  it("a copy is a set with its source", () => {
+  it("a copy moves the item and leaves an echo", () => {
     const t = new Tracer(defs);
     const a = t.seq("a", [5, 3]);
     t.begin();
     t.enter(0, {});
     t.at(1, {});
-    a[0] = a[1];
+    a[0] = xe(t, a, 1);
     t.exit(0);
     t.finish();
-    expect(t.steps[1].ops).toEqual([{ o: "set", at: { s: "a", k: 0 }, v: 3, was: 5, from: { s: "a", k: 1 } }]);
+    expect(t.steps[1].ops).toEqual([
+      { o: "move", from: { s: "a", k: 1 }, to: { s: "a", k: 0 }, was: { id: "a:0", v: 5 }, echo: { id: "a~1", v: 3, echo: true } },
+    ]);
   });
 
-  it("a write that changes nothing is a write with no op", () => {
+  it("a swap of equal values is still a swap", () => {
     const t = new Tracer(defs);
     const a = t.seq("a", [5, 5]);
     t.begin();
     t.enter(0, {});
     t.at(1, {});
-    [a[0], a[1]] = [a[1], a[0]];
+    [a[0], a[1]] = [xe(t, a, 1), xe(t, a, 0)];
     t.exit(0);
     t.finish();
     expect(t.steps[1].writes.length).toBe(2);
-    expect(t.steps[1].ops).toEqual([]);
+    expect(t.steps[1].ops).toEqual([{ o: "swap", a: { s: "a", k: 0 }, b: { s: "a", k: 1 } }]);
   });
 
-  it("a three-statement swap is sets apart and a swap when folded", () => {
+  it("a three-statement swap is a move and a return apart, a swap when folded", () => {
     const run = (fold: boolean) => {
       const t = new Tracer(defs);
       const a = t.seq("a", [5, 3]);
       t.begin();
       t.enter(0, {});
       t.at(1, {});
-      const tmp = a[0];
+      const tmp = t.bind("tmp", xe(t, a, 0)) as number;
       t.at(2, { tmp }, fold);
-      a[0] = a[1];
+      a[0] = xe(t, a, 1);
       t.at(3, { tmp }, fold);
-      a[1] = tmp;
+      a[1] = t.xv("tmp", tmp) as number;
       t.exit(0);
       t.finish();
       return t;
     };
-    const apart = run(false).steps.flatMap((s) => s.ops).filter((o) => "at" in o && o.at.s === "a");
-    expect(apart.map((o) => o.o)).toEqual(["set", "set"]);
+    const apart = run(false).steps.flatMap((s) => s.ops).filter((o) => o.o === "move" || ("at" in o && o.at.s === "a"));
+    expect(apart.map((o) => o.o)).toEqual(["move", "set"]);
     const folded = run(true).steps.flatMap((s) => s.ops).filter((o) => o.o === "swap");
     expect(folded).toEqual([{ o: "swap", a: { s: "a", k: 0 }, b: { s: "a", k: 1 } }]);
     expect(run(true).real()).toEqual(run(false).real());
+  });
+
+  it("a computed write keeps the slot's item", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    a[0] = a[1] + 1;
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([{ o: "set", at: { s: "a", k: 0 }, v: 4, was: 5 }]);
+  });
+
+  it("a local that changed since it was bound carries nothing", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    let held = t.bind("held", xe(t, a, 0)) as number;
+    held = 7;
+    a[1] = t.xv("held", held) as number;
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops.filter((o) => "at" in o && o.at.s === "a")).toEqual([{ o: "set", at: { s: "a", k: 1 }, v: 7, was: 3 }]);
+  });
+
+  it("tokens do not outlive their statement", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    const plain: number[] = [];
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    plain[0] = xe(t, a, 1);
+    t.at(2, {});
+    a[0] = 9;
+    t.exit(0);
+    t.finish();
+    expect(t.steps[2].ops).toEqual([{ o: "set", at: { s: "a", k: 0 }, v: 9, was: 5 }]);
   });
 
   it("growing a seq is loud", () => {
