@@ -19,6 +19,7 @@ const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url)
 export const QUICKSORT = read("../algos/quicksort.ts");
 export const AVL = read("../algos/avl.ts");
 export const REVERSE = read("./fixtures/reverse.ts");
+export const INSERTION = read("../algos/insertion.ts");
 
 // mulberry32: the inputs are seeded so a failure can be replayed
 export function rng(seed: number): () => number {
@@ -87,9 +88,14 @@ export const CASES: Case[] = [
   seqCase("duplicates", QUICKSORT, "quicksort", [2, 2, 1, 2, 1]),
   seqCase("seed 1, 24 values under 10", QUICKSORT, "quicksort", ints(1, 24, 10)),
   seqCase("seed 2, 24 values under 1000", QUICKSORT, "quicksort", ints(2, 24, 1000)),
+  seqCase("[1,1]", QUICKSORT, "quicksort", [1, 1]),
   ...ROTATIONS.map(([label, keys]) => avlCase(label, keys)),
   avlCase("seed 3, 30 keys under 50", ints(3, 30, 50)),
   seqCase("three-statement swap", REVERSE, "reverse", [1, 2, 3, 4, 5]),
+  seqCase("[3,1,2]", INSERTION, "insertionSort", [3, 1, 2]),
+  seqCase("duplicates", INSERTION, "insertionSort", [2, 2, 1, 2, 1]),
+  seqCase("sorted", INSERTION, "insertionSort", [1, 2, 3, 4]),
+  seqCase("seed 4, 16 values under 10", INSERTION, "insertionSort", ints(4, 16, 10)),
 ];
 
 // partition's `smaller` region names `i` above `let i`, so each tracer warns once. expected; any other warn still prints
