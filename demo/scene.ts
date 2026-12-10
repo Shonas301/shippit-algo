@@ -7,7 +7,8 @@ export type Slot = { k: number; id: string; v: Val; label: string; echo: boolean
 export type Row = { s: StructId; label: string; slots: Slot[]; parent: StructId | null; origin: number; depth: number };
 // over: the hole the held item hovers above, if one is left
 export type Held = { id: string; v: Val; label: string; name: string; frame: StructId; over: { s: StructId; k: number } | null };
-export type Role = { name: string; s: StructId; k: number | string; live: boolean };
+// the item a role names: under its seq slot, or held by a frame's local (s the frame, k the local)
+export type Role = { name: string; id: string; s: StructId; k: number | string; held: boolean; live: boolean };
 export type Region = { name: string; s: StructId; from: number; to: number; live: boolean };
 export type TreeNode = {
   id: string;
@@ -31,6 +32,7 @@ type Span = { $range: { s: StructId; from: number; to: number } };
 
 const isRef = (v: Val | undefined): v is Ref => typeof v === "object" && v !== null && "$ref" in v;
 const isRange = (v: Val | undefined): v is Span => typeof v === "object" && v !== null && "$range" in v;
+const isItem = (v: Val | undefined): v is { $item: string } => typeof v === "object" && v !== null && "$item" in v;
 const num = (id: string): number => Number(id.replace(/\D+/g, "")) || 0;
 
 export function valText(v: Val | undefined): string {
@@ -43,6 +45,7 @@ export function valText(v: Val | undefined): string {
     return typeof k === "string" ? `→ ${k}${f ? "." + f : ""}` : `→ ${s}[${k}]`;
   }
   if ("$range" in v) return `${v.$range.s}[${v.$range.from}..${v.$range.to})`;
+  if ("$item" in v) return `item ${v.$item}`;
   return `‹${v.$opaque}›`;
 }
 
@@ -223,7 +226,19 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
     })),
   );
 
-  // ---- annotations. one per name, the deepest frame's wins
+  // ---- annotations. one per name, the deepest frame's wins. a role's item not in the snapshot drops the role
+  const where = (id: string): { s: StructId; k: number | string; held: boolean } | null => {
+    for (const [s, st] of Object.entries(snap)) {
+      if (st.shape !== "seq") continue;
+      const k = st.items.findIndex((it) => it.id === id);
+      if (k >= 0) return { s, k, held: false };
+    }
+    for (const sp of live) {
+      const name = Object.entries(vars(sp.frame)?.held ?? {}).find(([, it]) => it.id === id)?.[0];
+      if (name !== undefined) return { s: sp.frame, k: name, held: true };
+    }
+    return null;
+  };
   const roles = new Map<string, Role>();
   const regions = new Map<string, Region>();
   for (const sp of live) {
@@ -231,8 +246,11 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
     if (!an) continue;
     const isTop = sp === top;
     for (const [name, v] of Object.entries(an.vals)) {
-      if (isRef(v) && v.$ref.k !== undefined) roles.set(name, { name, s: v.$ref.s, k: v.$ref.k, live: isTop });
-      else if (isRange(v)) regions.set(name, { name, ...v.$range, live: isTop });
+      if (isItem(v)) {
+        const at = where(v.$item);
+        if (at) roles.set(name, { name, id: v.$item, ...at, live: isTop });
+        else roles.delete(name);
+      } else if (isRange(v)) regions.set(name, { name, ...v.$range, live: isTop });
     }
   }
 
@@ -248,7 +266,6 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
         ...Object.entries(top ? (vars(top.frame)?.vals ?? {}) : {}).flatMap(([n, v]) =>
           isRef(v) && v.$ref.s === s && typeof v.$ref.k === "string" ? [[v.$ref.k, n] as const] : [],
         ),
-        ...[...roles.values()].flatMap((r) => (r.s === s ? [[String(r.k), r.name] as const] : [])),
       ],
     });
     break;

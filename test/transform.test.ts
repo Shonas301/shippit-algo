@@ -65,9 +65,9 @@ describe("transform: quicksort", () => {
     expect(build.code).toMatch(/if \(\$\.test\(\$\.at\(\d+, \{ a, lo, hi \}\), lo >= hi\)\) \{ \$\.at\(\d+, \{ a, lo, hi \}\); return \}/);
     expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot, i, j \}, true\); i\+\+/);
     expect(build.code).toContain("() => `${a[j]} < pivot ${pivot}?`");
-    expect(build.code).toContain('{ name: "smaller", get: () => $.range(a, lo, i, false) }');
-    expect(build.code).toContain('{ name: "pivot", get: () => $.slot(a, hi) }');
-    expect(build.code).toContain('{ name: "active", get: () => $.range(a, lo, hi, true) }');
+    expect(build.code).toContain('{ name: "smaller", kind: "region", get: () => $.range(a, lo, i, false) }');
+    expect(build.code).toContain('{ name: "pivot", kind: "role", get: () => $.slot(a, hi) }');
+    expect(build.code).toContain('{ name: "active", kind: "region", get: () => $.range(a, lo, hi, true) }');
   });
 
   it("never captures a local before its declaration", () => {

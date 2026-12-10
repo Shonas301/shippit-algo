@@ -11,6 +11,8 @@ one typescript source produces a trace (an initial snapshot plus steps of revers
 
 spike 3: `// @inline` above a pure read helper gives it no span (avl's `height`). an item whose only home is a local is shown in that local's frame (insertion sort's `key`), and conformance 7c checks no item ever vanishes. the counts above are from spike 2; `pnpm test` prints the current ones.
 
+a role (`// @role pivot = a[hi]`) names the item that was in the slot when the slot expression last changed value, stored as `{ $item: id }`. while the expression holds still the role stays with that item: across a swap, into another seq, or held in a local. an index out of range leaves the role absent.
+
 how identity works (spike 2): the transform marks pure transfers (an element read, a local, a ternary or destructuring pair of those). a seq write that carries an item moves it there, and the slot it left keeps an echo of its value. a computed write keeps the slot's item. `slice` moves the items into a new seq owned by the slicing frame.
 
 limits: values passed through a return or a call argument carry no identity; a destructuring with a local target is not marked; a call inside a destructuring source can drop its tokens; a slice that outlives its frame throws.

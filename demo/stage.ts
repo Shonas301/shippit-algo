@@ -138,16 +138,8 @@ export class Stage {
       el("path", { d: `M ${a} ${y + 6} V ${y} H ${z} V ${y + 6}`, class: cls }, this.deco);
       text(this.deco, a + 2, y - 4, `${rg.name} [${rg.from}..${rg.to})`, `lbl${rg.live ? " live" : ""}`, "start");
     }
-    for (const ro of sc.roles) {
-      const r = sc.rows.find((q) => q.s === ro.s);
-      if (!r || typeof ro.k !== "number") continue;
-      const cx = rowX(r) + ro.k * slotW + slotW / 2;
-      const b = baseOf(lineOf(r));
-      el("path", { d: `M ${cx - 6} ${b + 38} H ${cx + 6} M ${cx} ${b + 38} V ${b + 34}`, class: ro.live ? "line live" : "line" }, this.deco);
-      text(this.deco, cx, b + 64, ro.name, `lbl${ro.live ? " live" : ""}`);
-    }
-
     // held items hover over the hole they left, lifted out of the row
+    const lifted = new Map<string, Pt>();
     for (const hd of sc.held) {
       const r = hd.over ? sc.rows.find((q) => q.s === hd.over?.s) : roots[0];
       const line = r ? lineOf(r) : 0;
@@ -155,6 +147,23 @@ export class Stage {
       const b = baseOf(line) - HB - REG + 4;
       this.item(hd.id, hd.label, height(hd.v), bw, cx, b, { echo: false, read: false, written: true, held: true }, hd.name);
       keep.add(hd.id);
+      lifted.set(hd.id, { x: cx, y: b });
+    }
+
+    for (const ro of sc.roles) {
+      const cls = `lbl${ro.live ? " live" : ""}`;
+      if (ro.held) {
+        // beside the lifted bar
+        const p = lifted.get(ro.id);
+        if (p) text(this.deco, p.x + bw / 2 + 4, p.y - 4, ro.name, cls, "start");
+        continue;
+      }
+      const r = sc.rows.find((q) => q.s === ro.s);
+      if (!r || typeof ro.k !== "number") continue;
+      const cx = rowX(r) + ro.k * slotW + slotW / 2;
+      const b = baseOf(lineOf(r));
+      el("path", { d: `M ${cx - 6} ${b + 38} H ${cx + 6} M ${cx} ${b + 38} V ${b + 34}`, class: ro.live ? "line live" : "line" }, this.deco);
+      text(this.deco, cx, b + 64, ro.name, cls);
     }
 
     this.prune(this.items, keep);

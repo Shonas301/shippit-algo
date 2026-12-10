@@ -1,7 +1,8 @@
 import type { Item, Loc, Op, Snapshot, SpanDef, SpanInst, Step, StructId, Val } from "./contract";
 import { Store, type Plain } from "./store";
 
-export type AnnoDef = { name: string; get: () => Val | undefined };
+// a role's get names a slot; the anno holds the item that was there when the slot last changed
+export type AnnoDef = { name: string; kind: "role" | "region"; get: () => Val | undefined };
 export type Ctor = new (...args: never[]) => object;
 
 type Open = { step: Step; r: Set<string>; w: Set<string>; reopened: boolean };
@@ -10,6 +11,7 @@ type Live = {
   inst: SpanInst;
   annos: AnnoDef[];
   anno: StructId | null;
+  slots: Map<string, string>; // role → key of the slot it last bound from
   resume: number;
   pending: Token[]; // one per evaluated transfer position, this frame, this statement
   shadow: Map<string, { item: Token; v: unknown }>; // the item each local holds
@@ -99,7 +101,7 @@ export class Tracer {
     const scope = args.flatMap((a) => (a !== null && typeof a === "object" && "$ref" in a ? [a.$ref] : []));
     const inst: SpanInst = { id, parent: parent ? parent.inst.id : null, def, args, scope, frame };
     this.spans.push(inst);
-    this.stack.push({ inst, annos: [], anno: null, resume: -1, pending: [], shadow: new Map(), owned: [] });
+    this.stack.push({ inst, annos: [], anno: null, slots: new Map(), resume: -1, pending: [], shadow: new Map(), owned: [] });
     this.open(this.def(def).range, "enter", false);
     this.emit({ o: "new", s: frame, shape: "vars" });
     for (const [name, v] of Object.entries(params)) {
@@ -517,7 +519,21 @@ export class Tracer {
           return undefined;
         }
       });
-      if (v !== undefined) this.setIfChanged({ s: live.anno, k: def.name }, v);
+      if (v === undefined) continue;
+      if (def.kind === "region") {
+        this.setIfChanged({ s: live.anno, k: def.name }, v);
+        continue;
+      }
+      // a role: rebinds only when its slot expression moves; out of range is absent for now
+      if (v === null || typeof v !== "object" || !("$ref" in v)) throw new Error(`tracer: role ${def.name} names no slot`);
+      const at = v.$ref;
+      const st = this.store.structs[at.s];
+      if (st?.shape !== "seq") throw new Error(`tracer: role ${def.name} names ${at.s}, which is not a seq`);
+      const k = at.k as number;
+      if (!Number.isInteger(k) || k < 0 || k >= st.items.length) continue;
+      if (live.slots.get(def.name) === key(at)) continue;
+      live.slots.set(def.name, key(at));
+      this.setIfChanged({ s: live.anno, k: def.name }, { $item: st.items[k].id });
     }
   }
 }

@@ -123,8 +123,8 @@ export function transform(name: string, source: string, opts: { directives?: boo
 
   const annoThunk = (d: Anno): string =>
     d.kind === "role"
-      ? `{ name: ${JSON.stringify(d.name)}, get: () => $.slot(${d.struct}, ${d.from}) }`
-      : `{ name: ${JSON.stringify(d.name)}, get: () => $.range(${d.struct}, ${d.from}, ${d.to}, ${d.closed}) }`;
+      ? `{ name: ${JSON.stringify(d.name)}, kind: "role", get: () => $.slot(${d.struct}, ${d.from}) }`
+      : `{ name: ${JSON.stringify(d.name)}, kind: "region", get: () => $.range(${d.struct}, ${d.from}, ${d.to}, ${d.closed}) }`;
 
   // a transfer source: an element read, a local, or a ternary or parens over them
   const isSource = (e: ts.Expression, ctx: Ctx): boolean => {

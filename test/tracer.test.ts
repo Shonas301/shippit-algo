@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SpanDef } from "../src/contract";
+import type { Op, SpanDef, Trace } from "../src/contract";
+import { Player } from "../src/player";
+import { Session } from "../src/session";
 import { Tracer } from "../src/tracer";
+import { transform } from "../src/transform";
+import { QUICKSORT } from "./cases";
 
 const xe = (t: Tracer, a: number[], k: number): number => t.xe(a, k) as number;
 
@@ -314,7 +318,7 @@ describe("tracer: annotations", () => {
     };
     for (let n = 0; n < 2; n++) {
       t.enter(0, {});
-      t.anno([{ name: "smaller", get: early }]);
+      t.anno([{ name: "smaller", kind: "region", get: early }]);
       t.at(1, {});
       t.at(2, {});
       t.at(3, {});
@@ -337,8 +341,8 @@ describe("tracer: annotations", () => {
     for (let n = 0; n < 2; n++) {
       t.enter(0, {});
       t.anno([
-        { name: "smaller", get: early },
-        { name: "larger", get: early },
+        { name: "smaller", kind: "region", get: early },
+        { name: "larger", kind: "region", get: early },
       ]);
       t.at(1, {});
       t.at(2, {});
@@ -359,6 +363,7 @@ describe("tracer: annotations", () => {
     t.anno([
       {
         name: "smaller",
+        kind: "region",
         get: () => {
           throw new TypeError("boom");
         },
@@ -382,6 +387,7 @@ describe("tracer: annotations", () => {
     t.anno([
       {
         name: "smaller",
+        kind: "region",
         get: () => {
           if (!ready) throw new ReferenceError("i");
           return t.range(a, 0, i, false);
@@ -407,7 +413,7 @@ describe("tracer: annotations", () => {
     const a = t.seq("a", [1, 2]);
     t.begin();
     t.enter(0, {});
-    t.anno([{ name: "first", get: () => a[0] }]);
+    t.anno([{ name: "first", kind: "region", get: () => a[0] }]);
     t.at(5, {});
     t.enter(1, {});
     t.at(6, {});
@@ -419,5 +425,67 @@ describe("tracer: annotations", () => {
     const moved = { o: "set", at: { s: "anno:0", k: "first" }, v: 9, was: 1 };
     const home = t.steps.filter((s) => s.ops.some((o) => JSON.stringify(o) === JSON.stringify(moved)));
     expect(home.map((s) => [s.kind, s.at, s.span])).toEqual([["stmt", 5, 0]]);
+  });
+  const sortTrace = (name: string, source: string, action: string, values: number[]): Trace => {
+    const s = new Session(transform(name, source));
+    return s.run(action, [s.seq("a", values)]);
+  };
+  const roleSets = (t: Trace, span: number, name: string): Extract<Op, { o: "set" }>[] =>
+    t.steps.flatMap((st) => st.ops).flatMap((o) => (o.o === "set" && o.at.s === `anno:${span}` && o.at.k === name ? [o] : []));
+
+  it("quicksort: pivot is one item for the whole partition frame, and ends in slot i", () => {
+    const t = sortTrace("quicksort", QUICKSORT, "quicksort", [5, 2, 8, 2, 6, 1]);
+    const parts = t.spans.filter((sp) => t.source.spans[sp.def].name === "partition");
+    expect(parts.length).toBeGreaterThan(1);
+    let carried = 0;
+    for (const sp of parts) {
+      const sets = roleSets(t, sp.id, "pivot");
+      expect(sets).toHaveLength(1);
+      const id = (sets[0].v as { $item: string }).$item;
+      // just before the frame drops, after the final swap
+      const p = new Player(t);
+      p.seek(t.steps.findIndex((st) => st.kind === "exit" && st.span === sp.id));
+      const i = p.store.get({ s: sp.frame, k: "i" });
+      expect(p.store.locate(id)).toEqual({ s: "a", k: i });
+      if (i !== p.store.get({ s: sp.frame, k: "hi" })) carried++;
+    }
+    expect(carried).toBeGreaterThan(0);
+  });
+
+  it("a role rebinds when its slot expression moves, not when its item does", () => {
+    const SEL = [
+      "/** @action */",
+      "export function sel(a: number[], m = 0): void {",
+      "  // @role min = a[m]",
+      "  for (let j = 1; j < a.length; j++) {",
+      "    if (a[j] < a[m]) m = j",
+      "  }",
+      "  [a[0], a[m]] = [a[m], a[0]]",
+      "}",
+    ].join("\n");
+    const t = sortTrace("sel", SEL, "sel", [3, 1, 2]);
+    expect(roleSets(t, 0, "min").map((o) => o.v)).toEqual([{ $item: "a:0" }, { $item: "a:1" }]);
+    const swap = t.steps.find((st) => st.ops.some((o) => o.o === "swap"));
+    expect(swap?.ops.some((o) => "at" in o && o.at.s === "anno:0")).toBe(false);
+    const p = new Player(t);
+    p.seek(t.steps.length - 1);
+    expect(p.store.item({ s: "a", k: 0 }).id).toBe("a:1");
+    expect(p.store.get({ s: "anno:0", k: "min" })).toEqual({ $item: "a:1" });
+  });
+
+  it("a role whose slot is out of range is absent and binds nothing", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [1, 2]);
+    t.begin();
+    t.enter(0, {});
+    let k = 5;
+    t.anno([{ name: "r", kind: "role", get: () => t.slot(a, k) }]);
+    t.at(1, {});
+    k = 1;
+    t.at(2, {});
+    t.exit(0);
+    t.finish();
+    const sets = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "set" && o.at.s === "anno:0");
+    expect(sets).toEqual([{ o: "set", at: { s: "anno:0", k: "r" }, v: { $item: "a:1" } }]);
   });
 });

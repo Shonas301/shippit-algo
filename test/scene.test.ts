@@ -79,13 +79,45 @@ describe("annotations", () => {
   it("quicksort: pivot role and smaller region from partition, active from the caller", () => {
     const sc = scenes(sortTrace(QUICKSORT, "quicksort", [5, 2, 8, 2])).find((x) => x.regions.some((r) => r.name === "smaller"))!;
     expect(sc).toBeDefined();
-    expect(sc.roles).toEqual([{ name: "pivot", s: "a", k: 3, live: true }]);
+    expect(sc.roles).toEqual([{ name: "pivot", id: "a:3", s: "a", k: 3, held: false, live: true }]);
     const active = sc.regions.find((r) => r.name === "active")!;
     expect(active).toMatchObject({ s: "a", from: 0, to: 4, live: false });
     expect(sc.regions.find((r) => r.name === "smaller")).toMatchObject({ s: "a", from: 0, live: true });
     expect(sc.stack.map((f) => f.name)).toEqual(["quicksort", "partition"]);
     expect(sc.stack[1].current).toBe(true);
     expect(sc.stack[0].locals.find((l) => l.name === "a")?.text).toBe("→ a");
+  });
+
+  it("quicksort: the pivot role follows its item through the final swap", () => {
+    const t = sortTrace(QUICKSORT, "quicksort", [5, 2, 8, 2, 6, 1]);
+    const all = scenes(t);
+    const i = t.steps.findIndex((s) => s.note?.startsWith("pivot to its final slot"));
+    expect(all[i].roles).toEqual([{ name: "pivot", id: "a:5", s: "a", k: 5, held: false, live: true }]);
+    expect(all[i + 1].roles).toEqual([{ name: "pivot", id: "a:5", s: "a", k: 0, held: false, live: true }]);
+    expect(all[i + 1].rows[0].slots[0].id).toBe("a:5");
+  });
+
+  it("a role on an item held by a local sits on the held item", () => {
+    const INS = [
+      "/** @action */",
+      "export function ins(a: number[], i = 1): void {",
+      "  // @role cur = a[i]",
+      "  for (; i < a.length; i++) {",
+      "    const key = a[i]",
+      "    let j = i - 1",
+      "    while (j >= 0 && a[j] > key) {",
+      "      a[j + 1] = a[j]",
+      "      j-- // @fold",
+      "    }",
+      "    a[j + 1] = key",
+      "  }",
+      "}",
+    ].join("\n");
+    const all = scenes(sortTrace(INS, "ins", [3, 1, 2]));
+    const sc = all.find((x) => x.held.length)!;
+    expect(sc).toBeDefined();
+    const [h] = sc.held;
+    expect(sc.roles).toEqual([{ name: "cur", id: h.id, s: h.frame, k: "key", held: true, live: true }]);
   });
 });
 

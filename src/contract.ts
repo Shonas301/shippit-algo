@@ -10,6 +10,7 @@ export type Val =
   | Scalar
   | { $ref: Loc }
   | { $range: { s: StructId; from: number; to: number } } // half-open
+  | { $item: string } // an item id, wherever the item is now
   | { $opaque: string };
 
 export type Item = { id: string; v: Val; echo?: true }; // echo: what a moved item left behind
