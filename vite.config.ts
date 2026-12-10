@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { chromeTags } from "./src/chrome-tags";
 import { compile } from "./src/session";
 import { transform } from "./src/transform";
 
@@ -35,9 +36,19 @@ function builds(): Plugin {
   };
 }
 
+// shippit-site's `pnpm dev` sets SHIPPIT_ORIGIN and PORT. without the origin the demo stands alone, no chrome
+function chrome(): Plugin {
+  const origin = process.env.SHIPPIT_ORIGIN;
+  if (!origin) console.warn("demo: SHIPPIT_ORIGIN is not set, serving without the shippit chrome");
+  return {
+    name: "shippit-chrome",
+    transformIndexHtml: () => (origin ? chromeTags(origin) : []),
+  };
+}
+
 export default defineConfig({
   root: "demo",
-  plugins: [builds()],
-  server: { port: 8788, strictPort: true },
+  plugins: [builds(), chrome()],
+  server: { port: Number(process.env.PORT) || 8788, strictPort: true },
   build: { outDir: "../dist/demo", emptyOutDir: true },
 });
