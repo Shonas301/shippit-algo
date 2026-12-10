@@ -138,7 +138,7 @@ export class Stage {
       el("path", { d: `M ${a} ${y + 6} V ${y} H ${z} V ${y + 6}`, class: cls }, this.deco);
       text(this.deco, a + 2, y - 4, `${rg.name} [${rg.from}..${rg.to})`, `lbl${rg.live ? " live" : ""}`, "start");
     }
-    // held items hover over the hole they left, lifted out of the row
+    // held items hover over the slot they left, lifted out of the row
     const lifted = new Map<string, Pt>();
     for (const hd of sc.held) {
       const r = hd.over ? sc.rows.find((q) => q.s === hd.over?.s) : roots[0];
