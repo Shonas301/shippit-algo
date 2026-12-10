@@ -37,7 +37,7 @@ describe("transform: quicksort", () => {
 
   it("strips every directive from the display source", () => {
     expect(build.display).not.toMatch(/@(action|step|fold|role|region)\b/);
-    expect(build.display.split("\n").length).toBe(quicksort.split("\n").length - 6);
+    expect(build.display.split("\n").length).toBe(quicksort.split("\n").length - 7);
     expect(build.display).toContain("      i++\n");
   });
 
@@ -105,7 +105,7 @@ describe("transform: avl", () => {
 
   it("wraps statements that are not in a block", () => {
     expect(build.code).toMatch(/\{ \$\.at\(\d+, \{ node, key \}\); node\.left = insertAt\(node\.left, key\) \}/);
-    expect(build.code).toMatch(/else \{ \$\.at\(\d+, \{ node, key \}\); return node \}/);
+    expect(build.code).toMatch(/else \{ \$\.at\(\d+, \{ node, key \}, false, \(\) => `\$\{key\} is already in the tree`\); return node \}/);
   });
 
   it("the instrumented module still builds a balanced tree", () => {

@@ -15,6 +15,8 @@ a role (`// @role pivot = a[hi]`) names the item that was in the slot when the s
 
 a held item carries `from`, the seq slot it was lifted out of, and hovers over that slot. a put-down `move` carries `lifted` so its undo can hold the item again; the item that lands back in a slot drops `from`. a slice's seq, and the `new` op that makes it, carry `from` too: the source seq and the start index.
 
+avl insert is captioned: each compare and descend, the empty spot, height updates, the balance checks, and each pointer change of a rotation. on an `if (c) stmt` one-liner a caption goes to the test, so the step that places the new node and a caller's relink after a call return stay uncaptioned.
+
 how identity works (spike 2): the transform marks pure transfers (an element read, a local, a ternary or destructuring pair of those). a seq write that carries an item moves it there, and the slot it left keeps an echo of its value. a computed write keeps the slot's item. `slice` moves the items into a new seq owned by the slicing frame.
 
 limits: values passed through a return or a call argument carry no identity; a destructuring with a local target is not marked; a call inside a destructuring source can drop its tokens; a slice that outlives its frame throws.

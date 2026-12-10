@@ -117,4 +117,33 @@ describe("avl insert trace", () => {
     expect(step?.reads.filter((l) => l.f === "height").length).toBeGreaterThan(0);
     expect(step?.reads.some((l) => l.f === "left")).toBe(true);
   });
+
+  it("captions: a double rotation is captioned at each pointer change", () => {
+    const { traces } = inserts([30, 10, 20]);
+    const t = traces[2];
+    expect(count([t], "rotateLeft")).toBe(1);
+    expect(count([t], "rotateRight")).toBe(1);
+    const rot = new Set(t.spans.filter((sp) => t.source.spans[sp.def].name.startsWith("rotate")).map((sp) => sp.id));
+    const links = t.steps.filter((s) => rot.has(s.span) && s.kind === "stmt" && s.writes.some((l) => l.f === "left" || l.f === "right"));
+    expect(links).toHaveLength(4);
+    expect(links.map((s) => s.note)).toEqual([
+      "10 takes 20's left subtree as its right",
+      "10 becomes 20's left child",
+      "30 takes 20's right subtree as its left",
+      "30 becomes 20's right child",
+    ]);
+    const notes = t.steps.flatMap((s) => (s.note ? [s.note] : []));
+    expect(notes).toContain("rotate right at 30");
+    expect(notes).toContain("20 > 10? rotate left at 10 first");
+  });
+
+  it("captions: none renders undefined or null, or throws, across the 30-key session", () => {
+    const { traces } = inserts(ints(3, 30, 50));
+    const notes = traces.flatMap((t) => t.steps.flatMap((s) => (s.note !== undefined ? [s.note] : [])));
+    expect(notes.length).toBeGreaterThan(traces.length);
+    for (const n of notes) {
+      expect(n).not.toBe("");
+      expect(n).not.toMatch(/undefined|null|NaN/);
+    }
+  });
 });

@@ -15,6 +15,7 @@ function partition(a: number[], lo: number, hi: number): number {
   for (let j = lo; j < hi; j++) {
     // @step "{a[j]} < pivot {pivot}?"
     if (a[j] < pivot) {
+      // @step "swap {a[j]} into slot {i}"
       [a[i], a[j]] = [a[j], a[i]]
       i++ // @fold
     }
