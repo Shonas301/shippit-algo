@@ -9,7 +9,9 @@
     "lint": "eslint src/ test/ algos/ demo/ vite.config.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p demo/tsconfig.json",
     "demo": "vite",
-    "demo:build": "vite build"
+    "demo:build": "vite build",
+    "worker": "SHIPPIT_ORIGIN=${SHIPPIT_ORIGIN:-http://localhost:8787} vite build && wrangler dev --port ${PORT:-8788}",
+    "deploy": "SHIPPIT_ORIGIN=${SHIPPIT_ORIGIN:-https://shippit.live} vite build && wrangler deploy"
   },
   "dependencies": {
     "typescript": "^5.7.0"
@@ -20,6 +22,7 @@
     "@typescript-eslint/parser": "^8.0.0",
     "eslint": "^9.0.0",
     "vite": "^7.3.8",
-    "vitest": "^3.0.0"
+    "vitest": "^3.0.0",
+    "wrangler": "^4.172.1"
   }
 }
