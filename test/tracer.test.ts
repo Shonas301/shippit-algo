@@ -4,7 +4,7 @@ import { Player } from "../src/player";
 import { Session } from "../src/session";
 import { Tracer } from "../src/tracer";
 import { transform } from "../src/transform";
-import { INSERTION, QUICKSORT } from "./cases";
+import { INSERTION, MERGE, QUICKSORT } from "./cases";
 
 const xe = (t: Tracer, a: number[], k: number): number => t.xe(a, k) as number;
 
@@ -168,12 +168,28 @@ describe("tracer: seq", () => {
     t.exit(0);
     t.finish();
     const ops = t.steps[1].ops;
-    expect(ops[0]).toEqual({ o: "new", s: "a/1", shape: "seq" });
+    expect(ops[0]).toEqual({ o: "new", s: "a/1", shape: "seq", from: { s: "a", k: 0 } });
     expect(ops.filter((o) => o.o === "ins").map((o) => (o.o === "ins" ? o.item.id : null))).toEqual(["a:0", "a:1"]);
     const a0 = t.store.struct("a");
     expect(a0.shape === "seq" && a0.items.map((i) => i.id)).toEqual(["a~1", "a~2", "a:2"]);
     expect(t.store.structs["a/1"]).toBeUndefined();
     expect(() => left[0]).toThrow("used after the frame that sliced it exited");
+  });
+
+  it("merge sort: each slice says where it was cut", () => {
+    const s = new Session(transform("merge", MERGE));
+    const t = s.run("mergeSort", [s.seq("a", [3, 1, 2])]);
+    const made = t.steps.flatMap((st) => st.ops).flatMap((o) => (o.o === "new" && o.shape === "seq" ? [[o.s, o.from]] : []));
+    expect(made).toEqual([
+      ["a/1", { s: "a", k: 0 }],
+      ["a/2", { s: "a", k: 1 }],
+      ["a/3", { s: "a", k: 0 }],
+      ["a/4", { s: "a", k: 2 }],
+    ]);
+    const p = new Player(t);
+    p.seek(t.steps.findIndex((st) => st.ops.some((o) => o.o === "new" && o.s === "a/4")) + 1);
+    const st = p.store.struct("a/4");
+    expect(st.shape === "seq" && st.from).toEqual({ s: "a", k: 2 });
   });
 
   it("growing a seq is loud", () => {

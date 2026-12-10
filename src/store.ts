@@ -39,6 +39,11 @@ export class Store {
       case "new":
         if (this.structs[op.s]) throw new Error(`store: structure ${op.s} already exists`);
         this.structs[op.s] = empty(op.shape);
+        if (op.from) {
+          const st = this.structs[op.s];
+          if (st.shape !== "seq") throw new Error(`store: only a seq is cut from somewhere: ${op.s}`);
+          st.from = structuredClone(op.from);
+        }
         return;
       case "drop":
         this.struct(op.s);

@@ -18,14 +18,14 @@ export type Held = Item & { from: Loc }; // from: the seq slot it was lifted out
 export type Fields = Record<string, Val>;
 
 export type Struct =
-  | { shape: "seq"; items: Item[] }
+  | { shape: "seq"; items: Item[]; from?: Loc } // from: a slice's source seq and start index
   | { shape: "nodes"; els: Record<string, { cls: string; f: Fields }> }
   | { shape: "vars"; vals: Fields; held?: Record<string, Held> }; // held: an item whose only home is that local
 
 export type Snapshot = Record<StructId, Struct>;
 
 export type Op =
-  | { o: "new"; s: StructId; shape: Shape }
+  | { o: "new"; s: StructId; shape: Shape; from?: Loc } // from: as on a seq
   | { o: "drop"; s: StructId; was: Struct }
   | { o: "add"; at: Loc; cls: string; v: Fields }
   | { o: "rm"; at: Loc; cls: string; was: Fields }

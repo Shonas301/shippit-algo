@@ -128,28 +128,6 @@ export function caption(trace: Trace, step: Step | null): { text: string; result
 
 // ---- the stage
 
-const origins = new WeakMap<Trace, Map<StructId, { s: StructId; k: number }>>();
-
-// where each slice was cut from: the step that made it moves items in and leaves echoes at the source
-function sliceOrigins(trace: Trace): Map<StructId, { s: StructId; k: number }> {
-  const hit = origins.get(trace);
-  if (hit) return hit;
-  const out = new Map<StructId, { s: StructId; k: number }>();
-  for (const st of trace.steps) {
-    for (const o of st.ops) {
-      if (o.o !== "new" || o.shape !== "seq") continue;
-      const moved = new Set(st.ops.flatMap((x) => (x.o === "ins" && x.at.s === o.s ? [x.item.id] : [])));
-      for (const x of st.ops) {
-        if (x.o !== "set" || !x.prev || !moved.has(x.prev.id) || typeof x.at.k !== "number") continue;
-        const was = out.get(o.s);
-        if (!was || x.at.k < was.k) out.set(o.s, { s: x.at.s, k: x.at.k });
-      }
-    }
-  }
-  origins.set(trace, out);
-  return out;
-}
-
 const locKey = (l: Loc): string => `${l.s}|${l.k ?? ""}`;
 
 export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
@@ -175,16 +153,15 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
       names.set(v.$ref.s, got);
     }
   }
-  const from = sliceOrigins(trace);
   const rows: Row[] = [];
   for (const [s, st] of Object.entries(snap)) {
     if (st.shape !== "seq") continue;
-    const o = from.get(s);
+    const o = st.from && snap[st.from.s] ? st.from : null;
     rows.push({
       s,
       label: names.get(s)?.join(" / ") ?? s,
-      parent: o && snap[o.s] ? o.s : null,
-      origin: o && snap[o.s] ? o.k : 0,
+      parent: o ? o.s : null,
+      origin: o ? (o.k as number) : 0,
       depth: 0,
       slots: st.items.map((it, k) => ({
         k,

@@ -401,7 +401,7 @@ export class Tracer {
     const from = norm(start, 0);
     const to = norm(end, len);
     const name = `${src}/${++this.sliced}`;
-    this.emit({ o: "new", s: name, shape: "seq" });
+    this.emit({ o: "new", s: name, shape: "seq", from: { s: src, k: from } });
     const target: unknown[] = [];
     const proxy = this.track(name, target);
     for (let k = from; k < to; k++) {

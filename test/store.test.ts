@@ -101,6 +101,23 @@ describe("store", () => {
     expect(() => store.undo(down)).toThrow("needs the seq slot its item left");
   });
 
+  it("a slice keeps where it was cut through new, drop and undo", () => {
+    const store = Store.from(base());
+    const before = store.snapshot();
+    const made: Op = { o: "new", s: "a/1", shape: "seq", from: { s: "a", k: 1 } };
+    store.apply(made);
+    expect(store.struct("a/1")).toEqual({ shape: "seq", items: [], from: { s: "a", k: 1 } });
+    const drop: Op = { o: "drop", s: "a/1", was: structuredClone(store.struct("a/1")) };
+    const cut = store.snapshot();
+    store.apply(drop);
+    expect(store.structs["a/1"]).toBeUndefined();
+    store.undo(drop);
+    expect(store.snapshot()).toEqual(cut);
+    store.undo(made);
+    expect(store.snapshot()).toEqual(before);
+    expect(() => store.apply({ o: "new", s: "v", shape: "vars", from: { s: "a", k: 0 } })).toThrow("only a seq");
+  });
+
   it("del drops a held item or a seq slot, and undoes", () => {
     const store = Store.from({ ...base(), f: { shape: "vars", vals: { t: 5 }, held: { t: { id: "x", v: 5, from: { s: "a", k: 1 } } } } });
     const before = store.snapshot();
