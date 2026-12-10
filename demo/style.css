@@ -91,6 +91,32 @@ h2.label {
   color: var(--dim);
 }
 
+.tabs {
+  display: flex;
+  gap: 4px;
+  align-self: center;
+}
+
+.tabs a {
+  font-family: var(--label);
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 11px;
+  color: color-mix(in srgb, var(--gold) 65%, var(--canvas));
+  text-decoration: none;
+  padding: 10px 10px;
+  border: var(--line) solid transparent;
+}
+
+.tabs a:hover {
+  color: var(--gold);
+}
+
+.tabs a[aria-current="page"] {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+
 .controls {
   display: flex;
   align-items: flex-end;

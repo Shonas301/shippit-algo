@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shippit · algo · how it works</title>
+<meta name="description" content="A walkthrough of an algorithm visualizer: how one typescript source becomes a trace of reversible steps that a player replays with the code highlighted beside it. Includes a working step player on a real quicksort trace, a pipeline diagram, item identity and tree rotation diagrams. Art deco styling, gold lines on a dark navy ground.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@300;400;600&family=Jost:wght@300;400;500&family=JetBrains+Mono:wght@400&display=swap">
+<link rel="stylesheet" href="./how.css">
+</head>
+<body>
+<nav class="site wrap" aria-label="algo"><a class="mark" href="./">shippit <span>·</span> algo</a><div class="tabs"><a href="./">visualizer</a><a href="./how.html" aria-current="page">how it works</a></div></nav>
+<header class="wrap top">
+  <h1>how algo works</h1>
+  <p>one typescript source, run once, recorded as a trace of reversible ops. a player replays the trace either way and draws the structure, the line of code that ran, and the call stack. the code on screen is the code that ran.</p>
+  <nav class="nav" aria-label="sections">
+    <a href="#pipeline">pipeline</a><a href="#source">the source</a><a href="#transform">the transform</a><a href="#trace">the trace</a><a href="#identity">identity</a><a href="#trees">trees</a><a href="#player">the player</a><a href="#tests">what must hold</a><a href="#site">how it's served</a><a href="#limits">limits and next</a>
+  </nav>
+</header>
+
+<section class="wrap" aria-label="live player">
+  <div class="player">
+    <div class="stage frame">
+      <h2 class="label">stage · quicksort [3, 1, 2]</h2>
+      <svg id="stage" viewBox="0 0 420 300" role="img" aria-label="three bars being sorted, with pivot and region markers"></svg>
+    </div>
+    <div class="side">
+      <div class="frame">
+        <h2 class="label">source · quicksort.ts</h2>
+        <div class="src" id="src"></div>
+        <p class="cap" id="cap" aria-live="polite"></p>
+        <p class="cap err" id="status" hidden></p>
+      </div>
+      <div class="frame stack">
+        <h2 class="label">call stack</h2>
+        <ol id="stack"></ol>
+      </div>
+    </div>
+  </div>
+  <div class="frame transport">
+    <button id="b0" title="to start">|‹</button>
+    <button id="bp" title="back (left arrow)">‹</button>
+    <button id="pl" class="pri">play</button>
+    <button id="bn" title="step (right arrow)">›</button>
+    <button id="be" title="to end">›|</button>
+    <input id="scrub" type="range" min="0" max="30" value="0" aria-label="scrub">
+    <span class="count" id="count">0 / 30</span>
+    <button id="gc" aria-pressed="false">changes</button>
+    <button id="ge" aria-pressed="true">every step</button>
+  </div>
+  <p class="note">not a mock: this page loads the same quicksort build the visualizer runs, calls it on <code>[3, 1, 2]</code>, and replays its <span id="n-steps"></span> steps with the same <code>Player</code>. "changes" stops only where a caption or a seq op lands, like the visualizer's default.</p>
+</section>
+
+<section class="band" id="pipeline">
+  <div class="wrap">
+    <h2>the pipeline: build, record, play</h2>
+    <p>three phases, each handing plain data to the next. the compiler never reaches the browser; the player never calls the algorithm; the stage never sees code.</p>
+    <figure class="scroll">
+      <svg class="dg" viewBox="0 0 1000 330" role="img" aria-label="source is transformed at build time into a build, a session runs it in the browser into a trace, and a player replays the trace into a scene drawn on the stage, code panel and call stack" style="min-width:680px">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#d4af37"/></marker></defs>
+        <g fill="none" stroke="#8f7524"><rect x="4" y="4" width="300" height="322"/><rect x="340" y="4" width="300" height="322"/><rect x="676" y="4" width="320" height="322"/></g>
+        <text x="20" y="28" class="gl" font-size="14">build time · node, vite plugin</text>
+        <text x="356" y="28" class="gl" font-size="14">record · browser</text>
+        <text x="692" y="28" class="gl" font-size="14">play · browser</text>
+        <g fill="#0c1322" stroke="#d4af37" stroke-width="1.5">
+          <rect x="30" y="50" width="250" height="52"/><rect x="30" y="148" width="250" height="52"/><rect x="30" y="246" width="250" height="60"/>
+          <rect x="366" y="50" width="250" height="60"/><rect x="366" y="180" width="250" height="60"/>
+          <rect x="702" y="50" width="270" height="52"/><rect x="702" y="148" width="270" height="52"/>
+          <rect x="702" y="252" width="82" height="48"/><rect x="796" y="252" width="82" height="48"/><rect x="890" y="252" width="82" height="48"/>
+        </g>
+        <text x="46" y="74" font-size="15">algos/quicksort.ts</text><text x="46" y="92" class="t2">plain ts + comment directives</text>
+        <text x="46" y="172" font-size="15">transform()</text><text x="46" y="190" class="t2">typescript ast walk</text>
+        <text x="46" y="270" font-size="15">Build + compiled js</text><text x="46" y="288" class="t2">display · ranges · spans · actions</text>
+        <text x="382" y="76" font-size="15">Session + Tracer</text><text x="382" y="96" class="t2">runs an @action on proxied structures</text>
+        <text x="382" y="206" font-size="15">Trace (plain json)</text><text x="382" y="226" class="t2">init snapshot + steps of ops</text>
+        <text x="718" y="74" font-size="15">Player + Store</text><text x="718" y="92" class="t2">apply ops forward, undo backward</text>
+        <text x="718" y="172" font-size="15">scene()</text><text x="718" y="190" class="t2">snapshot + step → drawables</text>
+        <text x="714" y="281" font-size="13">stage svg</text><text x="808" y="281" font-size="13">code panel</text><text x="902" y="281" font-size="13">stack · caption</text>
+        <g stroke="#d4af37" stroke-width="1.5" fill="none" marker-end="url(#ar)">
+          <path d="M155 102V146"/><path d="M155 200V244"/><path d="M280 276H320V80H364"/><path d="M491 110V178"/><path d="M616 210H650V76H700"/><path d="M837 102V146"/><path d="M743 200V250"/><path d="M837 200V250"/><path d="M931 200V250"/>
+        </g>
+        <text x="164" y="128" class="t2">strip directives, mark statements</text>
+        <text x="164" y="226" class="t2">ts.transpileModule</text>
+        <text x="288" y="170" class="t2" transform="rotate(-90 300 170)">virtual:builds</text>
+        <text x="500" y="140" class="t2">every read, write,</text><text x="500" y="156" class="t2">test, enter, exit</text>
+        <text x="624" y="150" class="t2" transform="rotate(-90 640 150)">never calls back</text>
+      </svg>
+      <figcaption>the five boundaries: the algorithm never imports the visualizer; the player never calls the algorithm; the scene never sees code; the stage never sees structures; the scene, not the algorithm, picks the look.</figcaption>
+    </figure>
+    <div class="two" style="margin-top:24px">
+      <div>
+        <h3>record, then play</h3>
+        <p>an action runs to completion before anything animates. that makes back, scrub and speed free, keeps renderers dumb, and makes a trace a test artifact. the cost: the algorithm must terminate and the trace sits in memory.</p>
+      </div>
+      <div>
+        <h3>user-driven, still</h3>
+        <p>the transform runs at build time, but the tracer runs in the browser. pressing "run" or "insert 25" calls the real <code>@action</code> on the page's own structures. a session is a list of actions over one living structure: insert, insert, insert, each its own trace.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="source">
+  <div class="wrap two">
+    <div>
+      <h2>what you write: just the algorithm</h2>
+      <p>an algorithm is ordinary typescript that runs on a plain array in a unit test. its own reads and writes are the drawing commands, its functions are the named operations, its locals are the pointers. comments add names and captions, never state.</p>
+      <p>with no directives at all the picture is still correct: a function call is a span with a frame, a condition is a test step with its result, a write is an op. directives only group, caption and label.</p>
+      <div class="scroll"><table class="stack-t">
+        <thead><tr><th>directive</th><th>kind</th><th>does</th></tr></thead>
+        <tbody>
+          <tr><td><code>/** @action */</code></td><td>structural</td><td>an export the user can invoke</td></tr>
+          <tr><td><code>// @inline</code></td><td>structural</td><td>a pure reader gets no span; its reads land on the caller's step</td></tr>
+          <tr><td><code>// @step "…{expr}"</code></td><td>presentational</td><td>caption this statement, interpolated at run time</td></tr>
+          <tr><td><code>// @fold</code></td><td>presentational</td><td>merge into the previous step (<code>i++</code>)</td></tr>
+          <tr><td><code>// @role n = a[x]</code></td><td>presentational</td><td>name the item in a slot; follows the item</td></tr>
+          <tr><td><code>// @region n = a[x..y)</code></td><td>presentational</td><td>a named range, re-evaluated as locals change</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note">structural directives hold in both builds. presentational ones are what conformance test 6 strips: remove them and the state, item ids included, must not change.</p>
+    </div>
+    <pre id="srcfull"></pre>
+  </div>
+</section>
+
+<section class="band" id="transform">
+  <div class="wrap">
+    <h2>what the transform does to it</h2>
+    <p><code>transform(name, source)</code> walks the typescript ast. it strips the directives into the display source (what the code panel shows, sha256'd), records a range per statement and a span per function, and rewrites the module so every statement reports to <code>$</code>, the tracer. this is the swap line in <code>partition</code>, before and after, read off the build this page is running:</p>
+    <pre id="before"></pre>
+    <pre id="after" style="border-top:0"></pre>
+    <div class="scroll" style="margin-top:18px"><table class="stack-t">
+      <thead><tr><th>call</th><th>where</th><th>why</th></tr></thead>
+      <tbody>
+        <tr><td><code>$.at(range, {locals}, fold?, caption?)</code></td><td>before every statement</td><td>closes the previous step; the locals object is diffed into <code>set</code> ops on the frame</td></tr>
+        <tr><td><code>$.test($.at(…), cond)</code></td><td>around conditions</td><td>a test step with its boolean: a "compare" without wrapping operators</td></tr>
+        <tr><td><code>$.enter(def, args)</code> / <code>$.exit</code></td><td>function bodies, in try/finally</td><td>a span and a <code>vars</code> frame per call; recursion is just more frames</td></tr>
+        <tr><td><code>$.anno([...])</code></td><td>top of a function</td><td>roles and regions as thunks, re-read at each step close</td></tr>
+        <tr><td><code>$.xe</code>, <code>$.xv</code>, <code>$.bind</code>, <code>$.xt</code></td><td>pure transfers</td><td>mark that a value is an item moving, not a computed value; this is how identity survives</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">the vite plugin runs the transform over <code>algos/</code> at dev and build time and serves the results as <code>virtual:builds</code>. the browser gets compiled js and never loads the compiler.</p>
+  </div>
+</section>
+
+<section class="band" id="trace">
+  <div class="wrap two">
+    <div>
+      <h2>the trace: a snapshot and nine ops</h2>
+      <p>the store is a set of named structures, each one shape: <code>seq</code> (addressed by index), <code>nodes</code> (by element id and field) or <code>vars</code> (a call frame's locals). the contract names three more for later: <code>grid</code>, <code>graph</code>, <code>keyed</code>.</p>
+      <p>every change is one of nine ops, and every op carries what it needs to be undone: <code>new</code> <code>drop</code> <code>add</code> <code>rm</code> <code>set</code> <code>swap</code> <code>ins</code> <code>del</code> <code>move</code>. a renderer that implements those nine draws a correct picture, with or without captions.</p>
+      <p>a step is <code>{ at, span, kind, result?, reads, writes, ops, note? }</code>. kind is <code>stmt</code>, <code>test</code>, <code>enter</code> or <code>exit</code>. annotations (roles, regions) live in the store too, under <code>anno:N</code>, and change through the same ops.</p>
+    </div>
+    <div>
+      <h3>the swap step, verbatim (reads and writes left out)</h3>
+      <pre id="step12"></pre>
+      <p class="note">the destructuring swap became one <code>swap</code> op, the folded <code>i++</code> rode along as a <code>set</code> on the frame, and the <code>smaller</code> region grew by one. undo is the same ops reversed, last first.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="identity">
+  <div class="wrap two">
+    <div>
+      <h2>items, not values</h2>
+      <p>a sort is only watchable if bars cross. so every slot in a <code>seq</code> holds an item with an id (<code>a:0</code>, <code>a:1</code>…), and a write that transfers an item moves it. the slot it left keeps an <em>echo</em>: a fresh id, marked, holding the old value. an echo that survives the action was a copy.</p>
+      <p>when a write is about to overwrite a slot whose item a local still holds, the item first moves into that local. insertion sort's <code>key</code> is the clean case: lift, shift, put down. the held item remembers the slot it came <code>from</code> and hovers over it.</p>
+      <p>a role follows the item too: <code>@role pivot = a[hi]</code> binds whatever was in <code>a[hi]</code>, and stays with it through the final swap. <code>a.slice()</code> moves items into a new seq owned by the calling frame, which is how merge sort's <code>left</code> and <code>right</code> appear and drain.</p>
+    </div>
+    <figure>
+      <svg class="dg" id="idfig" viewBox="0 0 520 300" role="img" aria-label="insertion sort on 3 1 2: item a1 is lifted into key, a0 shifts right leaving an echo, then a1 drops into slot 0"></svg>
+      <figcaption>insertion sort on <code>[3, 1, 2]</code>, first pass, from the real trace. step 6 is two <code>move</code>s (slot 1 → <code>key</code>, slot 0 → slot 1, each leaving an echo); step 8 is one <code>move</code> from <code>key</code> back to slot 0, carrying <code>lifted</code> so undo can hold it again.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band" id="trees">
+  <div class="wrap two">
+    <figure>
+      <svg class="dg" id="avlfig" viewBox="0 0 540 230" role="img" aria-label="avl left-right case: 30 with left child 10 whose right child is 20; rotate left at 10; rotate right at 30; 20 becomes the root"></svg>
+      <figcaption>avl insert of 30, 10, 20: the left-right case. the third insert is <span id="avl-n"></span> steps. its captions, from the trace this page just ran, are listed beside it.</figcaption>
+    </figure>
+    <div>
+      <h2>trees: nodes, pointers, rotations</h2>
+      <p><code>Node</code> and <code>Tree</code> are classes the transform marks as tracked; their instances live in a <code>nodes</code> structure and pointer writes are <code>set</code> ops on fields. each recursive <code>insertAt</code> frame's <code>node</code> local is a pointer label, so the descent shows with no directive.</p>
+      <p>the 20 insert reads, in caption order:</p>
+      <ol class="tight" id="avl-caps" style="font-size:15px"></ol>
+      <p><code>height()</code> is <code>@inline</code>: a pure reader with no span of its own. on a 30-key session that took spans from 784 to 312 and steps from 3870 to 1982.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="player">
+  <div class="wrap two">
+    <div>
+      <h2>the player and the scene</h2>
+      <p><code>Player</code> is 35 lines: a store built from <code>trace.init</code>, a position, <code>next()</code> applies a step's ops, <code>prev()</code> undoes them in reverse, <code>seek(n)</code> walks either way. it never touches the algorithm.</p>
+      <p><code>scene(snapshot, trace, step)</code> is a pure function from store state to drawables: rows of slots, held items, roles, regions, a laid-out tree, the frame stack. it has its own tests. the stage (svg, elements keyed by item id so moves tween) and the code panel only read the scene.</p>
+      <p>most raw steps are bookkeeping (enter, exit, a local changing). the demo's default granularity, "changes", stops only on a caption or an op on a seq or <code>nodes</code>; "every step" shows all of it.</p>
+    </div>
+    <div>
+      <div class="figs">
+        <div class="fig"><b>4</b><span>algorithms in the demo: quicksort, insertion, merge sort, avl insert</span></div>
+        <div class="fig"><b><span id="n-changes"></span> of <span id="n-steps2"></span></b><span>quicksort [3,1,2] steps that carry a caption or a seq op: the "changes" stops</span></div>
+        <div class="fig"><b id="avl-n2"></b><span>steps for the avl left-right insert of 20</span></div>
+        <div class="fig"><b>500 kb</b><span>json for a 30-key avl session, down from 790 once <code>height()</code> was inlined</span></div>
+      </div>
+      <p class="note">the visualizer tab: algorithm picker, values or key input, run / insert / random / clear, stage, source with the current line and function marked, caption with the test result, call stack, transport with scrub, speed and granularity. arrow keys step, space plays.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="tests">
+  <div class="wrap">
+    <h2>what must hold: the conformance tests</h2>
+    <p>every case (8 quicksort inputs, 4 insertion, 5 merge sort, 4 avl rotations, a 30-key avl session, a folded swap) is run against seven rules.</p>
+    <div class="scroll"><table class="stack-t">
+      <thead><tr><th>rule</th><th>holds when</th></tr></thead>
+      <tbody>
+        <tr><td>1 replay</td><td><code>init</code> plus every op equals the real structure at the end</td></tr>
+        <tr><td>2 reversible</td><td>apply then undo any step is the identity</td></tr>
+        <tr><td>3 ops are enough</td><td>a renderer reading only ops and annotations gets a correct picture</td></tr>
+        <tr><td>4 the code is the code</td><td>every range resolves in the display source, whose hash matches the module that ran</td></tr>
+        <tr><td>5 deterministic</td><td>same source, action, input and seed give the same trace</td></tr>
+        <tr><td>6 undirected validity</td><td>strip presentational directives: state, ids included, is unchanged</td></tr>
+        <tr><td>7 identity</td><td>(a) final ids match the untransformed source run on boxed values; (b) ids unique across every seq and held local; (c) no item ever vanishes</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="band" id="site">
+  <div class="wrap two">
+    <div>
+      <h2>how it's served</h2>
+      <p>algo is one project on <a href="https://shippit.live">shippit.live</a>: its own worker on its own subdomain, registered in the site's <code>projects.json</code>, which drives local dev, the landing page, the shared chrome and a smoke test.</p>
+      <p>a small vite plugin in shippit-algo, <code>chrome()</code>, injects the two contract tags (the <code>&lt;shippit-chrome&gt;</code> element with its no-js back link, and the <code>chrome.js</code> script) when that origin is set. without it the demo serves alone and warns.</p>
+    </div>
+    <div>
+      <h3>built with</h3>
+      <ul class="tight">
+        <li>typescript on vite, no framework, no runtime dependency</li>
+        <li>the typescript compiler api for the build transform, at build time only</li>
+        <li>svg for the stage, elements keyed by item id so moves tween</li>
+        <li>vitest for the unit, scene and conformance tests; this page has its own</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="limits">
+  <div class="wrap two">
+    <div>
+      <h2>known limits</h2>
+      <ul class="tight">
+        <li>values passed through a return or a call argument carry no identity.</li>
+        <li>a slice that outlives its frame throws; returning a slice or <code>concat</code> is not covered.</li>
+        <li>a caption can't sit on the body of a one-line <code>if</code>; a second <code>@step</code> there is silently ignored.</li>
+        <li>a caller's relink after a call returns (<code>node.left = rotateLeft(…)</code>) stops uncaptioned in "changes".</li>
+        <li>only <code>seq</code>, <code>nodes</code> and <code>vars</code> are built. grids, graphs, keyed maps, the large-scene canvas tier and the heat strip are design only.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>where it's going</h2>
+      <ul class="tight">
+        <li>a viewer-sized step: most raw steps are still bookkeeping.</li>
+        <li>grids, graphs and keyed maps: edit distance, dijkstra, a hash map.</li>
+        <li>avl rotation drawn with layout settling at span exit: does it read as a rotation?</li>
+        <li>the claim the design rests on: one dijkstra source driving an 8-node teaching scene and a road-map scene, no edits.</li>
+        <li>a canvas tier for large scenes, with a heat strip in the code panel in place of one moving line.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer class="wrap">every trace on this page is produced live, in your browser, by the same build the <a href="./">visualizer</a> runs.</footer>
+
+<script type="module" src="./how.ts"></script>
+</body>
+</html>

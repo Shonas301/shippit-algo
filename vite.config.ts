@@ -50,5 +50,15 @@ export default defineConfig({
   root: "demo",
   plugins: [builds(), chrome()],
   server: { port: Number(process.env.PORT) || 8788, strictPort: true },
-  build: { outDir: "../dist/demo", emptyOutDir: true },
+  build: {
+    outDir: "../dist/demo",
+    emptyOutDir: true,
+    // two pages: the visualizer and the how-it-works walkthrough
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("./demo/index.html", import.meta.url)),
+        how: fileURLToPath(new URL("./demo/how.html", import.meta.url)),
+      },
+    },
+  },
 });
