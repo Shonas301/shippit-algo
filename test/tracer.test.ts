@@ -4,7 +4,7 @@ import { Player } from "../src/player";
 import { Session } from "../src/session";
 import { Tracer } from "../src/tracer";
 import { transform } from "../src/transform";
-import { QUICKSORT } from "./cases";
+import { INSERTION, QUICKSORT } from "./cases";
 
 const xe = (t: Tracer, a: number[], k: number): number => t.xe(a, k) as number;
 
@@ -77,7 +77,7 @@ describe("tracer: seq", () => {
     // lifted into tmp, the other slides over, tmp is put down
     expect(apart.map((o) => o.o)).toEqual(["move", "move", "move"]);
     expect(apart[0]).toEqual({ o: "move", from: { s: "a", k: 0 }, to: { s: "frame0", k: "tmp" }, echo: { id: "a~1", v: 5, echo: true } });
-    expect(apart[2]).toEqual({ o: "move", from: { s: "frame0", k: "tmp" }, to: { s: "a", k: 1 }, was: { id: "a~2", v: 3, echo: true } });
+    expect(apart[2]).toEqual({ o: "move", from: { s: "frame0", k: "tmp" }, to: { s: "a", k: 1 }, was: { id: "a~2", v: 3, echo: true }, lifted: { s: "a", k: 0 } });
     const folded = run(true).steps.flatMap((s) => s.ops).filter((o) => o.o === "swap");
     expect(folded).toEqual([{ o: "swap", a: { s: "a", k: 0 }, b: { s: "a", k: 1 } }]);
     expect(run(true).real()).toEqual(run(false).real());
@@ -98,7 +98,23 @@ describe("tracer: seq", () => {
     t.exit(0);
     t.finish();
     const dels = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "del");
-    expect(dels).toEqual([{ o: "del", at: { s: "frame0", k: "tmp" }, was: { id: "a:0", v: 5 } }]);
+    expect(dels).toEqual([{ o: "del", at: { s: "frame0", k: "tmp" }, was: { id: "a:0", v: 5, from: { s: "a", k: 0 } } }]);
+  });
+
+  it("insertion sort: the held key says which slot it left on each lift", () => {
+    const s = new Session(transform("insertion", INSERTION));
+    const t = s.run("insertionSort", [s.seq("a", [3, 1, 2])]);
+    const p = new Player(t);
+    const lifts: unknown[] = [];
+    for (const st of t.steps) {
+      p.next();
+      for (const o of st.ops) {
+        if (o.o !== "move" || o.from.s !== "a" || !o.to.s.startsWith("frame")) continue;
+        expect(p.store.heldBy(o.to)?.from).toEqual(o.from);
+        lifts.push(o.from);
+      }
+    }
+    expect(lifts).toEqual([{ s: "a", k: 1 }, { s: "a", k: 2 }]);
   });
 
   it("a computed write keeps the slot's item", () => {

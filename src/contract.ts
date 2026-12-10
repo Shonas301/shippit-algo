@@ -14,12 +14,13 @@ export type Val =
   | { $opaque: string };
 
 export type Item = { id: string; v: Val; echo?: true }; // echo: what a moved item left behind
+export type Held = Item & { from: Loc }; // from: the seq slot it was lifted out of
 export type Fields = Record<string, Val>;
 
 export type Struct =
   | { shape: "seq"; items: Item[] }
   | { shape: "nodes"; els: Record<string, { cls: string; f: Fields }> }
-  | { shape: "vars"; vals: Fields; held?: Record<string, Item> }; // held: an item whose only home is that local
+  | { shape: "vars"; vals: Fields; held?: Record<string, Held> }; // held: an item whose only home is that local
 
 export type Snapshot = Record<StructId, Struct>;
 
@@ -31,9 +32,10 @@ export type Op =
   | { o: "set"; at: Loc; v: Val; was?: Val; item?: Item; prev?: Item } // no `was`: the key was absent. item: the slot's item is replaced
   | { o: "swap"; a: Loc; b: Loc }
   | { o: "ins"; at: Loc; item: Item }
-  | { o: "del"; at: Loc; was: Item }
-  // between seq slots and locals. a seq `to` loses `was`, a seq `from` gets `echo`; a local only holds or lets go
-  | { o: "move"; from: Loc; to: Loc; was?: Item; echo?: Item };
+  | { o: "del"; at: Loc; was: Item | Held } // a held item keeps its `from`
+  // between seq slots and locals. a seq `to` loses `was`, a seq `from` gets `echo`; a local only holds or lets go.
+  // lifted: out of a local, the slot the item had left, so undo can hold it again
+  | { o: "move"; from: Loc; to: Loc; was?: Item; echo?: Item; lifted?: Loc };
 
 export type Step = {
   at: number; // range id

@@ -1,4 +1,4 @@
-import type { Item, Loc, Op, Shape, Snapshot, Struct, StructId, Val } from "./contract";
+import type { Held, Item, Loc, Op, Shape, Snapshot, Struct, StructId, Val } from "./contract";
 
 export type Plain = Record<StructId, unknown>;
 
@@ -58,7 +58,7 @@ export class Store {
         this.swap(op.a, op.b);
         return;
       case "move":
-        this.give(op.to, this.take(op.from, op.echo));
+        this.give(op.to, this.take(op.from, op.echo), op.from);
         return;
       case "ins":
         this.insert(op.at, op.item);
@@ -94,14 +94,14 @@ export class Store {
         this.swap(op.a, op.b);
         return;
       case "move":
-        this.give(op.from, this.take(op.to, op.was));
+        this.give(op.from, this.take(op.to, op.was), op.lifted);
         return;
       case "ins":
         this.remove(op.at);
         return;
       case "del":
         if (this.struct(op.at.s).shape === "seq") this.insert(op.at, op.was);
-        else this.give(op.at, op.was);
+        else this.give(op.at, op.was, "from" in op.was ? op.was.from : undefined);
         return;
     }
   }
@@ -143,7 +143,7 @@ export class Store {
   }
 
   // the item a local holds, if any
-  heldBy(at: Loc): Item | undefined {
+  heldBy(at: Loc): Held | undefined {
     const st = this.struct(at.s);
     return st.shape === "vars" ? st.held?.[at.k as string] : undefined;
   }
@@ -165,12 +165,17 @@ export class Store {
     return it;
   }
 
-  private give(at: Loc, item: Item): void {
+  // a seq slot takes the item without its `from`; a local holds it with the slot it left
+  private give(at: Loc, item: Item, from?: Loc): void {
     const st = this.struct(at.s);
-    if (st.shape === "seq") return this.place(at, item);
+    if (st.shape === "seq") {
+      const { id, v, echo } = item;
+      return this.place(at, echo ? { id, v, echo } : { id, v });
+    }
     if (st.shape !== "vars") throw new Error(`store: ${fmt(at)} can't hold an item`);
     if (st.held?.[at.k as string]) throw new Error(`store: ${fmt(at)} already holds an item`);
-    (st.held ??= {})[at.k as string] = structuredClone(item);
+    if (!from) throw new Error(`store: ${fmt(at)} needs the seq slot its item left`);
+    (st.held ??= {})[at.k as string] = structuredClone({ ...item, from });
   }
 
   private place(at: Loc, item: Item): void {

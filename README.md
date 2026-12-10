@@ -13,6 +13,8 @@ spike 3: `// @inline` above a pure read helper gives it no span (avl's `height`)
 
 a role (`// @role pivot = a[hi]`) names the item that was in the slot when the slot expression last changed value, stored as `{ $item: id }`. while the expression holds still the role stays with that item: across a swap, into another seq, or held in a local. an index out of range leaves the role absent.
 
+a held item carries `from`, the seq slot it was lifted out of, and hovers over that slot. a put-down `move` carries `lifted` so its undo can hold the item again; the item that lands back in a slot drops `from`.
+
 how identity works (spike 2): the transform marks pure transfers (an element read, a local, a ternary or destructuring pair of those). a seq write that carries an item moves it there, and the slot it left keeps an echo of its value. a computed write keeps the slot's item. `slice` moves the items into a new seq owned by the slicing frame.
 
 limits: values passed through a return or a call argument carry no identity; a destructuring with a local target is not marked; a call inside a destructuring source can drop its tokens; a slice that outlives its frame throws.

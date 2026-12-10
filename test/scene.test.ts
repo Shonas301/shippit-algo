@@ -28,7 +28,7 @@ function avlTraces(keys: number[]): Trace[] {
 }
 
 describe("seq rows", () => {
-  it("insertion sort: an echo in the row and the key held above it, out of the row", () => {
+  it("insertion sort: an echo in the row and the key held above the slot it left, out of the row", () => {
     const all = scenes(sortTrace(INSERTION, "insertionSort", [3, 1, 2]));
     const sc = all.find((x) => x.held.length);
     expect(sc).toBeDefined();
@@ -38,7 +38,9 @@ describe("seq rows", () => {
     expect(a.slots.some((x) => x.id === h.id)).toBe(false);
     const echo = a.slots.find((x) => x.echo)!;
     expect(echo).toBeDefined();
-    expect(h.over).toEqual({ s: "a", k: echo.k });
+    // the first shift fills the slot the key left, so the echo is one to the left
+    expect(h.over).toEqual({ s: "a", k: 1 });
+    expect(echo.k).toBe(0);
     expect(sc!.stack[0].locals.find((l) => l.name === "key")?.held).toBe(true);
     // the end has neither
     const end = all[all.length - 1];

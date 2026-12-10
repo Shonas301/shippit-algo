@@ -5,7 +5,7 @@ import type { Loc, Op, Snapshot, SpanInst, Step, Struct, StructId, Trace, Val } 
 export type Slot = { k: number; id: string; v: Val; label: string; echo: boolean; read: boolean; written: boolean };
 // origin: the parent slot a slice was cut from, so the row can sit under it
 export type Row = { s: StructId; label: string; slots: Slot[]; parent: StructId | null; origin: number; depth: number };
-// over: the hole the held item hovers above, if one is left
+// over: the slot the held item left, if its seq is still there
 export type Held = { id: string; v: Val; label: string; name: string; frame: StructId; over: { s: StructId; k: number } | null };
 // the item a role names: under its seq slot, or held by a frame's local (s the frame, k the local)
 export type Role = { name: string; id: string; s: StructId; k: number | string; held: boolean; live: boolean };
@@ -207,14 +207,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
   for (const r of rows) r.depth = depthOf(r);
   rows.sort((x, y) => x.depth - y.depth || x.origin - y.origin || num(x.s) - num(y.s));
 
-  // ---- held items
-  const hole = (): { s: StructId; k: number } | null => {
-    for (const r of rows) {
-      const sl = r.slots.find((x) => x.echo);
-      if (sl) return { s: r.s, k: sl.k };
-    }
-    return null;
-  };
+  // ---- held items, over the slot each left
   const held: Held[] = live.flatMap((sp) =>
     Object.entries(vars(sp.frame)?.held ?? {}).map(([name, it]) => ({
       id: it.id,
@@ -222,7 +215,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
       label: valText(it.v),
       name,
       frame: sp.frame,
-      over: hole(),
+      over: snap[it.from.s]?.shape === "seq" ? { s: it.from.s, k: it.from.k as number } : null,
     })),
   );
 

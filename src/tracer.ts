@@ -429,7 +429,8 @@ export class Tracer {
         const was = structuredClone(this.store.item(at));
         if (this.homes.delete(tok.id)) {
           // the item comes back out of the local that held it
-          this.emit({ o: "move", from, to: at, was });
+          const lifted = this.store.heldBy(from)?.from;
+          this.emit({ o: "move", from, to: at, was, ...(lifted && { lifted: structuredClone(lifted) }) });
         } else {
           // move-on-write: the item leaves an echo of its value behind
           this.emit({ o: "move", from, to: at, was, echo: { id: `${from.s}~${++this.echoes}`, v, echo: true } });
