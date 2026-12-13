@@ -204,7 +204,7 @@ function sections(trace: Trace, code: string): void {
 
 function avl(): void {
   const b = buildOf("avl");
-  const s = new Session(b.build, b.js);
+  const s = new Session(b.build, b.run);
   const tree = s.create("Tree");
   s.run("insert", [tree, 30]);
   s.run("insert", [tree, 10]);
@@ -255,7 +255,7 @@ function figures(): void {
 guard(figures)();
 guard(() => {
   const b = buildOf("quicksort");
-  const s = new Session(b.build, b.js);
+  const s = new Session(b.build, b.run);
   const trace = s.run("quicksort", [s.seq("a", INPUT)]);
   sections(trace, b.build.code);
   player(trace);

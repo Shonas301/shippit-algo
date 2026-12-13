@@ -2,14 +2,10 @@ import type { Build, Trace } from "./contract";
 import type { Plain } from "./store";
 import { Tracer, type Ctor } from "./tracer";
 
-// browser-safe: never loads the compiler. `js` is the module already compiled to commonjs
+// browser-safe: never loads the compiler, never evals. the builds plugin ships each compiled module as this function
 
-// evaluates a compiled module. `$` is the tracer for an instrumented module and absent for the display source
-export function evaluate(js: string, $?: unknown): Record<string, unknown> {
-  const exports: Record<string, unknown> = {};
-  new Function("exports", "$", js)(exports, $);
-  return exports;
-}
+// a compiled commonjs module. `$` is the tracer for an instrumented module and absent for the display source
+export type Module = (exports: Record<string, unknown>, $?: unknown) => void;
 
 // one living set of structures and the actions run over it
 export class Session {
@@ -18,11 +14,12 @@ export class Session {
 
   constructor(
     readonly build: Build,
-    js: string,
+    run: Module,
     opts: { audit?: boolean } = {},
   ) {
     this.tracer = new Tracer(build.spans, opts);
-    this.mod = evaluate(js, this.tracer);
+    this.mod = {};
+    run(this.mod, this.tracer);
   }
 
   seq<T>(name: string, values: T[]): T[] {

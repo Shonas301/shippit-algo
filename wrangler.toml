@@ -1,8 +1,12 @@
 name = "shippit-algo"
 compatibility_date = "2025-03-01"
+# the custom domain only: no *.workers.dev url, no per-version preview urls
+workers_dev = false
+preview_urls = false
 
 # static only: transform + compile run at build time, the browser runs the tracer.
-# the chrome tags are baked in at build time from SHIPPIT_ORIGIN (`pnpm deploy`, `pnpm worker`)
+# the chrome tags and _headers are baked in at build time from SHIPPIT_ORIGIN (`pnpm run deploy`).
+# `pnpm worker` builds to dist/local and serves that with --assets, so a localhost build never lands here
 [assets]
 directory = "./dist/demo"
 

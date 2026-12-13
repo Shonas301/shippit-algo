@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import type { Op, SpanDef, Trace } from "../src/contract";
 import { Player } from "../src/player";
 import { Session } from "../src/session";
@@ -334,7 +334,7 @@ describe("tracer: nodes", () => {
 });
 
 describe("tracer: annotations", () => {
-  let warn: ReturnType<typeof vi.spyOn>;
+  let warn: MockInstance<typeof console.warn>;
   beforeEach(() => {
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   });

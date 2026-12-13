@@ -8,6 +8,8 @@ one typescript source produces a trace (an initial snapshot plus steps of revers
   - seven conformance tests per case; 7a (item ids at the end match the untransformed source run on boxed values) runs with directives on and off on the 18 seq cases. 197 of 197 pass
   - test 6, 7a and 7b compare item ids, not just values. tests 1 and 3 compare values against the real structure
 - `pnpm lint`, `pnpm typecheck`, `pnpm demo:build`
+- `pnpm worker` builds with a local chrome origin into `dist/local` and serves it under `wrangler dev`. `pnpm run deploy` (not `pnpm deploy`, that's pnpm's own command) builds with `https://shippit.live` into `dist/demo`, then `scripts/check-deploy.mjs` refuses it unless every page carries an https chrome and `_headers` is there
+- security headers come from `_headers`, written at build time (`src/headers.ts`): csp with `script-src 'self'` + chrome.js, no `unsafe-eval` (compiled algos ship as real functions, nothing is eval'd), `frame-ancestors 'none'`, hsts, nosniff
 
 spike 3: `// @inline` above a pure read helper gives it no span (avl's `height`). an item whose only home is a local is shown in that local's frame (insertion sort's `key`), and conformance 7c checks no item ever vanishes. the counts above are from spike 2; `pnpm test` prints the current ones.
 

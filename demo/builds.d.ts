@@ -1,8 +1,9 @@
 declare module "virtual:builds" {
   import type { Build } from "../src/contract";
+  import type { Module } from "../src/runtime";
 
-  // one per file in algos/, keyed by file name. js: the instrumented code as commonjs
-  export const builds: Record<string, { build: Build; js: string }>;
+  // one per file in algos/, keyed by file name. run: the instrumented code, compiled to commonjs, as a function
+  export const builds: Record<string, { build: Build; run: Module }>;
 }
 
 // vite: a file's text as a string

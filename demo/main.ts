@@ -150,9 +150,9 @@ function parseValues(raw: string): number[] {
 function runSort(play: boolean): void {
   pause();
   const values = parseValues(ui.values.value);
-  const { build, js } = buildOf(state.algo);
+  const { build, run } = buildOf(state.algo);
   const action = build.actions[0];
-  const session = new Session(build, js);
+  const session = new Session(build, run);
   state.session = session;
   stage.reset();
   const trace = session.run(action, [session.seq("a", values)]);
@@ -163,8 +163,8 @@ function runSort(play: boolean): void {
 
 function newTree(): void {
   pause();
-  const { build, js } = buildOf("avl");
-  const session = new Session(build, js);
+  const { build, run } = buildOf("avl");
+  const session = new Session(build, run);
   state.session = session;
   state.tree = session.create("Tree");
   state.keys.clear();
