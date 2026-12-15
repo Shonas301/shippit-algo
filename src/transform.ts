@@ -121,10 +121,14 @@ export function transform(name: string, source: string, opts: { directives?: boo
     edits.push({ pos: expr.end, text: ")" });
   };
 
-  const annoThunk = (d: Anno): string =>
-    d.kind === "role"
-      ? `{ name: ${JSON.stringify(d.name)}, kind: "role", get: () => $.slot(${d.struct}, ${d.from}) }`
-      : `{ name: ${JSON.stringify(d.name)}, kind: "region", get: () => $.range(${d.struct}, ${d.from}, ${d.to}, ${d.closed}) }`;
+  // body: the locals declared at the top level of the function. the thunk sits above them, so it waits for those it names
+  const annoThunk = (d: Anno, body: string[]): string => {
+    const named = new Set(`${d.struct} ${d.from} ${d.to ?? ""}`.match(/(?<![\w$.])[A-Za-z_$][\w$]*/g));
+    const needs = body.filter((n) => named.has(n));
+    const get = d.kind === "role" ? `$.slot(${d.struct}, ${d.from})` : `$.range(${d.struct}, ${d.from}, ${d.to}, ${d.closed})`;
+    const tail = needs.length ? `, needs: ${JSON.stringify(needs)}` : "";
+    return `{ name: ${JSON.stringify(d.name)}, kind: "${d.kind}", get: () => ${get}${tail} }`;
+  };
 
   // a transfer source: an element read, a local, or a ternary or parens over them
   const isSource = (e: ts.Expression, ctx: Ctx): boolean => {
@@ -225,7 +229,8 @@ export function transform(name: string, source: string, opts: { directives?: boo
     for (const d of annos) claimed.add(d);
 
     let head = ` $.enter(${spanId}, { ${params.join(", ")} }); try {`;
-    if (on && annos.length) head += ` $.anno([${annos.map(annoThunk).join(", ")}]);`;
+    const body = fn.body.statements.flatMap((s) => (ts.isVariableStatement(s) ? declared(s.declarationList) : []));
+    if (on && annos.length) head += ` $.anno([${annos.map((d) => annoThunk(d, body)).join(", ")}]);`;
     edits.push({ pos: fn.body.getStart(sf) + 1, text: head });
     visitBlock(fn.body, { fname, n: 0, scope: [params.slice()] });
     edits.push({ pos: fn.body.end - 1, text: ` } finally { $.exit(${spanId}); } ` });

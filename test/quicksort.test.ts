@@ -1,11 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Op, Trace } from "../src/contract";
 import { Session } from "../src/session";
 import { transform } from "../src/transform";
-import { muteExpectedWarn, QUICKSORT, REVERSE } from "./cases";
-
-// partition's `smaller` warn is expected; see muteExpectedWarn
-muteExpectedWarn();
+import { QUICKSORT, REVERSE } from "./cases";
 
 function sort(values: number[], directives = true): Trace {
   const s = new Session(transform("quicksort", QUICKSORT, { directives }));
@@ -61,6 +58,15 @@ describe("quicksort trace", () => {
     expect(names).toEqual(new Set(["active", "pivot", "smaller"]));
     const smaller = anno.filter((o) => o.at.k === "smaller");
     expect(smaller[0].v).toEqual({ $range: { s: "a", from: 0, to: 0 } });
+  });
+
+  it("smaller first appears on the step that declares i, and nothing warns", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = sort([5, 2, 8, 2, 9, 1, 6]);
+    expect(warn.mock.calls).toEqual([]);
+    warn.mockRestore();
+    const first = t.steps.find((s) => s.ops.some((o) => o.o === "set" && o.at.k === "smaller"));
+    expect(text(t, first?.at ?? -1)).toBe("let i = lo");
   });
 
   it("without directives there are no captions, annotations or folded steps", () => {

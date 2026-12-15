@@ -4,9 +4,7 @@ import { Player } from "../src/player";
 import { Session } from "../src/session";
 import { transform } from "../src/transform";
 import { captions, frameNames, instrumentedLine, lineAt, seqView, sourcePair } from "../demo/how-facts";
-import { AVL, INSERTION, muteExpectedWarn, QUICKSORT } from "./cases";
-
-muteExpectedWarn();
+import { AVL, INSERTION, QUICKSORT } from "./cases";
 
 // the how-it-works page runs these exact traces; its prose and figures lean on what's asserted here
 

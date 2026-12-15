@@ -3,10 +3,7 @@ import type { Op, Trace } from "../src/contract";
 import { Player } from "../src/player";
 import { Session } from "../src/session";
 import { transform } from "../src/transform";
-import { INSERTION, MERGE, muteExpectedWarn, QUICKSORT, REVERSE } from "./cases";
-
-// partition's `smaller` warn is expected; see muteExpectedWarn
-muteExpectedWarn();
+import { INSERTION, MERGE, QUICKSORT, REVERSE } from "./cases";
 
 function run(source: string, action: string, values: number[], directives = true): Trace {
   const s = new Session(transform(action, source, { directives }));

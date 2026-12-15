@@ -1,8 +1,9 @@
 import type { Item, Loc, Op, Snapshot, SpanDef, SpanInst, Step, StructId, Val } from "./contract";
 import { Store, type Plain } from "./store";
 
-// a role's get names a slot; the anno holds the item that was there when the slot last changed
-export type AnnoDef = { name: string; kind: "role" | "region"; get: () => Val | undefined };
+// a role's get names a slot; the anno holds the item that was there when the slot last changed.
+// needs: locals get names that are declared below it. get isn't called until the frame has them
+export type AnnoDef = { name: string; kind: "role" | "region"; get: () => Val | undefined; needs?: string[] };
 export type Ctor = new (...args: never[]) => object;
 
 type Open = { step: Step; r: Set<string>; w: Set<string>; reopened: boolean };
@@ -503,11 +504,13 @@ export class Tracer {
     const live = this.top();
     if (!live || live.inst.id !== span || !live.anno) return;
     for (const def of live.annos) {
+      // at() diffs the locals in before it closes, so the step that declares the last one is the first read
+      if (def.needs?.some((k) => this.store.get({ s: live.inst.frame, k }) === undefined)) continue;
       const v = this.quiet(() => {
         try {
           return def.get();
         } catch (err) {
-          // a thunk that names a local above its declaration throws; the annotation just isn't there yet
+          // a name the transform couldn't place: a typo, or a local of an inner block
           // not rethrown; warned once per (def, annotation) so a real typo still surfaces
           if (!(err instanceof ReferenceError)) throw err;
           const k = `${live.inst.def}|${def.name}`;

@@ -4,9 +4,7 @@ import { Player } from "../src/player";
 import { Session } from "../src/session";
 import { transform } from "../src/transform";
 import { codeMarks, layoutTree, nextStop, prevStop, scene, stops, type Scene } from "../demo/scene";
-import { AVL, INSERTION, MERGE, muteExpectedWarn, QUICKSORT } from "./cases";
-
-muteExpectedWarn();
+import { AVL, INSERTION, MERGE, QUICKSORT } from "./cases";
 
 function sortTrace(source: string, action: string, values: number[]): Trace {
   const s = new Session(transform(action, source));

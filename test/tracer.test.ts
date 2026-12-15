@@ -440,6 +440,33 @@ describe("tracer: annotations", () => {
     expect(t.steps.every((s) => s.reads.length === 0)).toBe(true);
   });
 
+  it("an annotation is not read until the frame holds every local it needs", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [1, 2, 3]);
+    t.begin();
+    t.enter(0, {});
+    const get = vi.fn(() => t.range(a, 0, 1, false));
+    t.anno([{ name: "smaller", kind: "region", get, needs: ["i", "n"] }]);
+    t.at(1, {});
+    t.at(2, {});
+    t.at(3, { i: 0 });
+    expect(get).not.toHaveBeenCalled();
+    t.at(4, { i: 0, n: undefined }); // declared but unset still counts
+    expect(get).toHaveBeenCalledTimes(1);
+    t.exit(0);
+    t.finish();
+    const home = t.steps.filter((s) => s.ops.some((o) => o.o === "set" && o.at.k === "smaller"));
+    expect(home.map((s) => s.at)).toEqual([3]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("a typo in a directive still warns", () => {
+    const s = new Session(transform("quicksort", QUICKSORT.replace("a[lo..i)", "a[lo..ii)")));
+    s.run("quicksort", [s.seq("a", [3, 1, 2])]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("ii is not defined");
+  });
+
   it("a caller's annotation moved by its callee lands on the caller's reopened step", () => {
     const t = new Tracer(defs);
     const a = t.seq("a", [1, 2]);

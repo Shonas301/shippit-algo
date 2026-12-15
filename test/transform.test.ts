@@ -65,9 +65,20 @@ describe("transform: quicksort", () => {
     expect(build.code).toMatch(/if \(\$\.test\(\$\.at\(\d+, \{ a, lo, hi \}\), lo >= hi\)\) \{ \$\.at\(\d+, \{ a, lo, hi \}\); return \}/);
     expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot, i, j \}, true\); i\+\+/);
     expect(build.code).toContain("() => `${a[j]} < pivot ${pivot}?`");
-    expect(build.code).toContain('{ name: "smaller", kind: "region", get: () => $.range(a, lo, i, false) }');
+    expect(build.code).toContain('{ name: "smaller", kind: "region", get: () => $.range(a, lo, i, false), needs: ["i"] }');
     expect(build.code).toContain('{ name: "pivot", kind: "role", get: () => $.slot(a, hi) }');
     expect(build.code).toContain('{ name: "active", kind: "region", get: () => $.range(a, lo, hi, true) }');
+  });
+
+  it("an annotation needs only the body's own locals: not params, fields, loop locals or typos", () => {
+    const src = (expr: string): string =>
+      ["/** @action */", "export function f(a: number[], lo: number) {", `  // @region r = a[lo..${expr})`, "  let i = lo", "  let n = 1", "  for (let j = 0; j < 1; j++) {", "    i++", "  }", "}"].join("\n");
+    const needs = (expr: string): string | undefined => /needs: (\[.*?\])/.exec(transform("f", src(expr)).code)?.[1];
+    expect(needs("i")).toBe('["i"]');
+    expect(needs("i + n - i")).toBe('["i","n"]');
+    expect(needs("a.i")).toBeUndefined();
+    expect(needs("j")).toBeUndefined();
+    expect(needs("ii")).toBeUndefined();
   });
 
   it("never captures a local before its declaration", () => {

@@ -138,7 +138,7 @@
         <tr><td><code>$.at(range, {locals}, fold?, caption?)</code></td><td>before every statement</td><td>closes the previous step; the locals object is diffed into <code>set</code> ops on the frame</td></tr>
         <tr><td><code>$.test($.at(…), cond)</code></td><td>around conditions</td><td>a test step with its boolean: a "compare" without wrapping operators</td></tr>
         <tr><td><code>$.enter(def, args)</code> / <code>$.exit</code></td><td>function bodies, in try/finally</td><td>a span and a <code>vars</code> frame per call; recursion is just more frames</td></tr>
-        <tr><td><code>$.anno([...])</code></td><td>top of a function</td><td>roles and regions as thunks, re-read at each step close</td></tr>
+        <tr><td><code>$.anno([...])</code></td><td>top of a function</td><td>roles and regions as thunks, re-read at each step close once the locals they name exist</td></tr>
         <tr><td><code>$.xe</code>, <code>$.xv</code>, <code>$.bind</code>, <code>$.xt</code></td><td>pure transfers</td><td>mark that a value is an item moving, not a computed value; this is how identity survives</td></tr>
       </tbody>
     </table></div>
