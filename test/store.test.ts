@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Op, Snapshot } from "../src/contract";
+import { graphStruct } from "../src/graph";
 import { Store, project } from "../src/store";
 
 const base = (): Snapshot => ({
@@ -131,5 +132,86 @@ describe("store", () => {
     for (const op of ops.reverse()) store.undo(op);
     expect(store.snapshot()).toEqual(before);
     expect(store.heldBy({ s: "f", k: "t" })?.from).toEqual({ s: "a", k: 1 });
+  });
+});
+
+describe("store: keyed", () => {
+  const start = (): Store => new Store({ dist: { shape: "keyed", vals: { A: 0 } } });
+
+  it("set adds a key, changes it, and removes it when there is no v", () => {
+    const s = start();
+    s.apply({ o: "set", at: { s: "dist", k: "B" }, v: 4 });
+    s.apply({ o: "set", at: { s: "dist", k: "B" }, v: 3, was: 4 });
+    expect(s.get({ s: "dist", k: "B" })).toBe(3);
+    s.apply({ o: "set", at: { s: "dist", k: "A" }, was: 0 });
+    expect(s.snapshot().dist).toEqual({ shape: "keyed", vals: { B: 3 } });
+    expect(s.get({ s: "dist", k: "A" })).toBeUndefined();
+  });
+
+  it("each set undoes to exactly what was there", () => {
+    const s = start();
+    const ops: Op[] = [
+      { o: "new", s: "seen", shape: "keyed" },
+      { o: "set", at: { s: "seen", k: "A" }, v: true },
+      { o: "set", at: { s: "dist", k: "B" }, v: 4 },
+      { o: "set", at: { s: "dist", k: "B" }, v: 3, was: 4 },
+      { o: "set", at: { s: "dist", k: "A" }, was: 0 },
+      { o: "set", at: { s: "dist", k: 7 }, v: 1 },
+    ];
+    const states = [s.snapshot()];
+    for (const op of ops) {
+      s.apply(op);
+      states.push(s.snapshot());
+    }
+    for (let i = ops.length - 1; i >= 0; i--) {
+      s.undo(ops[i]);
+      expect(s.snapshot(), `undo ${i}`).toEqual(states[i]);
+    }
+  });
+
+  it("a number key and its string are one key", () => {
+    const s = start();
+    s.apply({ o: "set", at: { s: "dist", k: 7 }, v: 1 });
+    expect(s.get({ s: "dist", k: "7" })).toBe(1);
+  });
+
+  it("projects to its values", () => {
+    expect(project(start().snapshot())).toEqual({ dist: { A: 0 } });
+  });
+
+  it("a seq slot still can't be unset", () => {
+    expect(() => Store.from(base()).apply({ o: "set", at: { s: "a", k: 0 }, was: 5 })).toThrow("can't be unset");
+  });
+});
+
+describe("store: graph", () => {
+  const g = graphStruct({ vertices: { A: { x: 0, y: 0 }, B: { x: 1, y: 0 } }, edges: [{ from: "A", to: "B", w: 4 }] });
+  const start = (): Store => new Store({ g: structuredClone(g) });
+
+  it("reads a vertex field and an edge field", () => {
+    const s = start();
+    expect(s.get({ s: "g", k: "B", f: "x" })).toBe(1);
+    expect(s.get({ s: "g", k: "A-B", f: "w" })).toBe(4);
+  });
+
+  it("sets a field and undoes it", () => {
+    const s = start();
+    const before = s.snapshot();
+    const op: Op = { o: "set", at: { s: "g", k: "A-B", f: "w" }, v: 9, was: 4 };
+    s.apply(op);
+    expect(s.get({ s: "g", k: "A-B", f: "w" })).toBe(9);
+    s.undo(op);
+    expect(s.snapshot()).toEqual(before);
+  });
+
+  it("throws on an element that is not there, and on add", () => {
+    const s = start();
+    expect(() => s.get({ s: "g", k: "Z", f: "x" })).toThrow(/no element/);
+    expect(() => s.apply({ o: "add", at: { s: "g", k: "C" }, cls: "", v: {} })).toThrow(/not a nodes structure/);
+    expect(() => s.apply({ o: "rm", at: { s: "g", k: "A" }, cls: "", was: {} })).toThrow(/not a nodes structure/);
+  });
+
+  it("projects without its shape tag", () => {
+    expect(project(start().snapshot())).toEqual({ g: { verts: g.verts, edges: g.edges } });
   });
 });

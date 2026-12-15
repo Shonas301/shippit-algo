@@ -46,7 +46,7 @@ export function valText(v: Val | undefined): string {
   }
   if ("$range" in v) return `${v.$range.s}[${v.$range.from}..${v.$range.to})`;
   if ("$item" in v) return `item ${v.$item}`;
-  return `‹${v.$opaque}›`;
+  return "$opaque" in v ? `‹${v.$opaque}›` : "‹record›";
 }
 
 // ---- which structures are bookkeeping, and which steps change what the stage shows

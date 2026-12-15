@@ -1,4 +1,4 @@
-import type { Held, Item, Loc, Op, Shape, Snapshot, Struct, StructId, Val } from "./contract";
+import type { Fields, Held, Item, Loc, Op, Shape, Snapshot, Struct, StructId, Val } from "./contract";
 
 export type Plain = Record<StructId, unknown>;
 
@@ -7,6 +7,7 @@ const fmt = (at: Loc): string => `${at.s}[${at.k ?? ""}]${at.f ? "." + at.f : ""
 function empty(shape: Shape): Struct {
   if (shape === "seq") return { shape, items: [] };
   if (shape === "nodes") return { shape, els: {} };
+  if (shape === "graph") return { shape, verts: {}, edges: {} };
   return { shape, vals: {} };
 }
 
@@ -31,7 +32,8 @@ export class Store {
     const st = this.struct(at.s);
     if (st.shape === "seq") return this.item(at).v;
     if (st.shape === "nodes") return this.el(at).f[at.f as string];
-    return st.vals[at.k as string];
+    if (st.shape === "graph") return this.gfields(at)[at.f as string];
+    return st.vals[String(at.k)]; // vars and keyed
   }
 
   apply(op: Op): void {
@@ -121,6 +123,16 @@ export class Store {
     const el = this.nodes(at)[at.k as string];
     if (!el) throw new Error(`store: no element ${fmt(at)}`);
     return el;
+  }
+
+  // the fields of a vertex or an edge
+  private gfields(at: Loc): Fields {
+    const st = this.struct(at.s);
+    if (st.shape !== "graph") throw new Error(`store: ${at.s} is not a graph`);
+    const k = String(at.k);
+    const f = Object.hasOwn(st.verts, k) ? st.verts[k] : Object.hasOwn(st.edges, k) ? st.edges[k].f : undefined;
+    if (!f || at.f === undefined) throw new Error(`store: no element ${fmt(at)}`);
+    return f;
   }
 
   // where an item sits, by id, across every seq
@@ -218,8 +230,8 @@ export class Store {
       this.item(at).v = v;
       return;
     }
-    const bag = st.shape === "nodes" ? this.el(at).f : st.vals;
-    const key = (st.shape === "nodes" ? at.f : at.k) as string;
+    const bag = st.shape === "nodes" ? this.el(at).f : st.shape === "graph" ? this.gfields(at) : st.vals;
+    const key = st.shape === "nodes" || st.shape === "graph" ? (at.f as string) : String(at.k);
     if (v === undefined) delete bag[key];
     else bag[key] = v;
   }
@@ -235,12 +247,19 @@ export class Store {
   }
 }
 
-// a snapshot without item identity: seq → values, nodes → elements, vars → values
+// a snapshot without item identity: seq → values, nodes → elements, vars and keyed → values, graph → its parts
 export function project(snap: Snapshot, skip: (s: StructId) => boolean = () => false): Plain {
   const out: Plain = {};
   for (const [s, st] of Object.entries(snap)) {
     if (skip(s)) continue;
-    out[s] = st.shape === "seq" ? st.items.map((i) => i.v) : st.shape === "nodes" ? st.els : st.vals;
+    out[s] =
+      st.shape === "seq"
+        ? st.items.map((i) => i.v)
+        : st.shape === "nodes"
+          ? st.els
+          : st.shape === "graph"
+            ? { ...(st.directed && { directed: true }), verts: st.verts, edges: st.edges }
+            : st.vals;
   }
   return out;
 }

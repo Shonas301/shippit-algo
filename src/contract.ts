@@ -1,6 +1,6 @@
 // the trace contract, spike 1 subset. see the plan's departure table
 export type StructId = string;
-export type Shape = "seq" | "nodes" | "vars";
+export type Shape = "seq" | "nodes" | "vars" | "keyed" | "graph";
 
 // structure + address + optional field
 export type Loc = { s: StructId; k?: number | string; f?: string };
@@ -11,16 +11,21 @@ export type Val =
   | { $ref: Loc }
   | { $range: { s: StructId; from: number; to: number } } // half-open
   | { $item: string } // an item id, wherever the item is now
+  | { $rec: Fields } // a plain record, held by value
   | { $opaque: string };
 
 export type Item = { id: string; v: Val; echo?: true }; // echo: what a moved item left behind
 export type Held = Item & { from: Loc }; // from: the seq slot it was lifted out of
 export type Fields = Record<string, Val>;
+export type GraphEdge = { from: string; to: string; f: Fields };
 
 export type Struct =
   | { shape: "seq"; items: Item[]; from?: Loc } // from: a slice's source seq and start index
   | { shape: "nodes"; els: Record<string, { cls: string; f: Fields }> }
-  | { shape: "vars"; vals: Fields; held?: Record<string, Held> }; // held: an item whose only home is that local
+  | { shape: "vars"; vals: Fields; held?: Record<string, Held> } // held: an item whose only home is that local
+  | { shape: "keyed"; vals: Fields } // a map, or a set whose members map to true. keys are String(k)
+  // vertex ids and edge ids share Loc.k. the algorithm only reads it
+  | { shape: "graph"; directed?: true; verts: Record<string, Fields>; edges: Record<string, GraphEdge> };
 
 export type Snapshot = Record<StructId, Struct>;
 
@@ -29,7 +34,8 @@ export type Op =
   | { o: "drop"; s: StructId; was: Struct }
   | { o: "add"; at: Loc; cls: string; v: Fields }
   | { o: "rm"; at: Loc; cls: string; was: Fields }
-  | { o: "set"; at: Loc; v: Val; was?: Val; item?: Item; prev?: Item } // no `was`: the key was absent. item: the slot's item is replaced
+  // no `was`: the key was absent. no `v`: the key is removed. item: the slot's item is replaced
+  | { o: "set"; at: Loc; v?: Val; was?: Val; item?: Item; prev?: Item }
   | { o: "swap"; a: Loc; b: Loc }
   | { o: "ins"; at: Loc; item: Item }
   | { o: "del"; at: Loc; was: Item | Held } // a held item keeps its `from`
