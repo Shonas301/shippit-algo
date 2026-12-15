@@ -548,3 +548,110 @@ describe("tracer: annotations", () => {
     expect(sets).toEqual([{ o: "set", at: { s: "anno:0", k: "r" }, v: { $item: "a:1" } }]);
   });
 });
+
+describe("tracer: a seq that grows and shrinks", () => {
+  it("push is an ins with a fresh id, counted per seq", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    expect(a.push(7, 9)).toBe(3);
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([
+      { o: "ins", at: { s: "a", k: 1 }, item: { id: "a:1", v: 7 } },
+      { o: "ins", at: { s: "a", k: 2 }, item: { id: "a:2", v: 9 } },
+    ]);
+    expect(t.steps[1].writes).toEqual([{ s: "a", k: 1 }, { s: "a", k: 2 }]);
+    expect(t.real()).toEqual({ a: [5, 7, 9] });
+  });
+
+  it("pop is a del of the last item, and its id is not reused", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    expect(a.pop()).toBe(3);
+    t.at(2, {});
+    a.push(8);
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([{ o: "del", at: { s: "a", k: 1 }, was: { id: "a:1", v: 3 } }]);
+    expect(t.steps[2].ops).toEqual([{ o: "ins", at: { s: "a", k: 1 }, item: { id: "a:2", v: 8 } }]);
+    expect(t.real()).toEqual({ a: [5, 8] });
+  });
+
+  it("pop of an empty seq is undefined and no op", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [] as number[]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    expect(a.pop()).toBeUndefined();
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([]);
+  });
+
+  it("an item a local still holds is lifted into that local before its slot is popped", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    const top = t.bind("top", xe(t, a, 1)) as number;
+    t.at(2, { top });
+    a.pop();
+    t.exit(0);
+    t.finish();
+    expect(t.steps[2].ops).toEqual([
+      { o: "move", from: { s: "a", k: 1 }, to: { s: "frame0", k: "top" }, echo: { id: "a~1", v: 3, echo: true } },
+      { o: "del", at: { s: "a", k: 1 }, was: { id: "a~1", v: 3, echo: true } },
+    ]);
+  });
+
+  it("a plain object is a record: the item's value, compared by its fields", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [{ v: "x", d: 2 }, { v: "y", d: 1 }]);
+    expect(t.store.item({ s: "a", k: 0 })).toEqual({ id: "a:0", v: { $rec: { v: "x", d: 2 } } });
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    [a[0], a[1]] = [t.xe(a, 1) as (typeof a)[0], t.xe(a, 0) as (typeof a)[0]];
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([{ o: "swap", a: { s: "a", k: 0 }, b: { s: "a", k: 1 } }]);
+    expect(t.real()).toEqual({ a: [{ $rec: { v: "y", d: 1 } }, { $rec: { v: "x", d: 2 } }] });
+    expect(t.encode(new Date(0))).toEqual({ $opaque: "object" });
+  });
+
+  it("make turns an empty array into a seq named after its local, and a taken name gets a number", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    const q = t.make("q", []) as number[];
+    const q2 = t.make("q", []) as number[];
+    q.push(4);
+    q2.push(6);
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([
+      { o: "new", s: "q", shape: "seq" },
+      { o: "new", s: "q#2", shape: "seq" },
+      { o: "ins", at: { s: "q", k: 0 }, item: { id: "q:0", v: 4 } },
+      { o: "ins", at: { s: "q#2", k: 0 }, item: { id: "q#2:0", v: 6 } },
+    ]);
+    expect(t.encode(q)).toEqual({ $ref: { s: "q" } });
+    // it outlives the frame that made it
+    expect(t.store.structs.q).toBeDefined();
+    expect(() => t.make("d", new Date(0))).toThrow(/can't track d/);
+  });
+
+  it("make outside a step is loud", () => {
+    const t = new Tracer(defs);
+    expect(() => t.make("q", [])).toThrow(/q was made outside a step/);
+  });
+});

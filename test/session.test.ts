@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { Player } from "../src/player";
 import { Session as Runtime } from "../src/runtime";
 import { compile, moduleSource, Session } from "../src/session";
 import { transform } from "../src/transform";
@@ -27,5 +28,73 @@ describe("moduleSource", () => {
     const a = new Runtime(build, run);
     const b = new Session(build);
     expect(a.run("insertionSort", [a.seq("a", [3, 1, 2])])).toEqual(b.run("insertionSort", [b.seq("a", [3, 1, 2])]));
+  });
+});
+
+describe("session: a queue the code makes", () => {
+  const src = `/** @action */
+export function f(): number {
+  const q: number[] = []
+  q.push(4)
+  q.push(2)
+  const top = q[0]
+  q[0] = q[q.length - 1]
+  q.pop() // @fold
+  return top
+}
+`;
+
+  it("the popped item is held by its local, the last item moves up, and the run undoes to nothing", () => {
+    const s = new Session(transform("f", src));
+    const trace = s.run("f", []);
+    expect(s.returned).toBe(4);
+    const pop = trace.steps.find((st) => st.ops.some((o) => o.o === "del"))!;
+    expect(pop.ops.map((o) => o.o)).toEqual(["move", "move", "del"]);
+    expect(pop.ops[0]).toMatchObject({ from: { s: "q", k: 0 }, to: { k: "top" } });
+    expect(pop.ops[1]).toMatchObject({ from: { s: "q", k: 1 }, to: { s: "q", k: 0 } });
+    const p = new Player(trace);
+    while (p.next());
+    expect(p.store.struct("q")).toEqual({ shape: "seq", items: [{ id: "q:1", v: 2 }] });
+    while (p.prev());
+    expect(p.store.snapshot()).toEqual(trace.init);
+    expect(trace.init).toEqual({});
+  });
+
+  it("a second run makes its own queue under the next free name, and the first one stays", () => {
+    const s = new Session(transform("f", src));
+    s.run("f", []);
+    const second = s.run("f", []);
+    expect(second.init.q).toEqual({ shape: "seq", items: [{ id: "q:1", v: 2 }] });
+    expect(second.steps.flatMap((st) => st.ops).filter((o) => o.o === "new" && o.shape === "seq")).toEqual([
+      { o: "new", s: "q#2", shape: "seq" },
+    ]);
+    expect(s.real()).toEqual({ q: [2], "q#2": [2] });
+    const p = new Player(second);
+    while (p.next());
+    while (p.prev());
+    expect(p.store.snapshot()).toEqual(second.init);
+  });
+
+  it("a local that holds a record is set to the record's fields", () => {
+    const rec = `/** @action */
+export function g(): number {
+  const q: { v: string; d: number }[] = []
+  q.push({ v: "x", d: 2 })
+  const e = q.pop()
+  return e.d
+}
+`;
+    const s = new Session(transform("g", rec));
+    const trace = s.run("g", []);
+    expect(s.returned).toBe(2);
+    const ops = trace.steps.flatMap((st) => st.ops);
+    expect(ops).toContainEqual({ o: "ins", at: { s: "q", k: 0 }, item: { id: "q:0", v: { $rec: { v: "x", d: 2 } } } });
+    expect(ops).toContainEqual({ o: "del", at: { s: "q", k: 0 }, was: { id: "q:0", v: { $rec: { v: "x", d: 2 } } } });
+    expect(ops).toContainEqual({ o: "set", at: { s: "frame0", k: "e" }, v: { $rec: { v: "x", d: 2 } } });
+    const p = new Player(trace);
+    while (p.next());
+    expect(p.store.struct("q")).toEqual({ shape: "seq", items: [] });
+    while (p.prev());
+    expect(p.store.snapshot()).toEqual(trace.init);
   });
 });

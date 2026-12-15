@@ -11,6 +11,7 @@ export type Module = (exports: Record<string, unknown>, $?: unknown) => void;
 export class Session {
   readonly tracer: Tracer;
   readonly mod: Record<string, unknown>;
+  returned: unknown; // what the last action returned
 
   constructor(
     readonly build: Build,
@@ -36,8 +37,9 @@ export class Session {
       throw new Error(`session: ${action} is not an @action of ${this.build.name}`);
     }
     const init = this.tracer.begin();
+    this.returned = undefined;
     try {
-      (this.mod[action] as (...a: unknown[]) => unknown)(...args);
+      this.returned = (this.mod[action] as (...a: unknown[]) => unknown)(...args);
     } finally {
       this.tracer.finish();
     }

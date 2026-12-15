@@ -47,6 +47,7 @@ export class Tracer {
   private sliced = 0;
   private dead = new Set<StructId>();
   private homes = new Map<string, Loc>(); // item id → the local that is its only home
+  private born = new Map<StructId, number>(); // per seq: ids handed out, so a pop never frees one
 
   constructor(
     private defs: SpanDef[],
@@ -62,7 +63,21 @@ export class Tracer {
       shape: "seq",
       items: target.map((v, i) => ({ id: `${name}:${i}`, v: this.encode(v) })),
     };
+    this.born.set(name, target.length);
     return this.track(name, target);
+  }
+
+  // a structure the code makes for itself: named after its local, kept for the rest of the session
+  make(name: string, target: unknown): unknown {
+    if (!Array.isArray(target)) throw new Error(`tracer: can't track ${name}: not an array`);
+    if (!this.cur) throw new Error(`tracer: ${name} was made outside a step`);
+    let s = name;
+    for (let n = 2; this.store.structs[s] || this.dead.has(s); n++) s = `${name}#${n}`;
+    this.emit({ o: "new", s, shape: "seq" });
+    this.born.set(s, 0);
+    const proxy = this.track(s, [] as unknown[]);
+    this.push(s, target);
+    return proxy;
   }
 
   new(cls: Ctor, args: unknown[]): object {
@@ -240,6 +255,8 @@ export class Tracer {
     if (typeof v === "object") {
       const loc = this.locs.get(v);
       if (loc) return { $ref: loc };
+      const proto = Object.getPrototypeOf(v);
+      if (proto === Object.prototype || proto === null) return { $rec: this.fields(v as Record<string, unknown>) };
     }
     return { $opaque: typeof v };
   }
@@ -366,6 +383,8 @@ export class Tracer {
       get: (t, p, r) => {
         this.alive(name);
         if (p === "slice") return (start?: number, end?: number) => this.slice(name, start, end);
+        if (p === "push") return (...vs: unknown[]) => this.push(name, vs);
+        if (p === "pop") return () => this.pop(name);
         const k = index(p);
         if (k !== null) this.read({ s: name, k });
         return Reflect.get(t, p, r);
@@ -390,6 +409,32 @@ export class Tracer {
 
   private alive(name: StructId): void {
     if (this.dead.has(name)) throw new Error(`tracer: seq ${name} was used after the frame that sliced it exited`);
+  }
+
+  // each value is an ins with a fresh id
+  private push(name: StructId, vs: unknown[]): number {
+    const t = this.seqs.get(name) as unknown[];
+    for (const v of vs) {
+      const at: Loc = { s: name, k: t.length };
+      const n = this.born.get(name) ?? t.length;
+      this.born.set(name, n + 1);
+      t.push(v);
+      this.write(at);
+      this.emit({ o: "ins", at, item: { id: `${name}:${n}`, v: this.encode(v) } });
+    }
+    return t.length;
+  }
+
+  // a del of the last item. a local that still holds it keeps it, and the del takes the echo
+  private pop(name: StructId): unknown {
+    const t = this.seqs.get(name) as unknown[];
+    if (!t.length) return undefined;
+    const at: Loc = { s: name, k: t.length - 1 };
+    this.lift(at);
+    const v = t.pop();
+    this.write(at);
+    this.emit({ o: "del", at, was: structuredClone(this.store.item(at)) });
+    return v;
   }
 
   // a.slice() moves the items into a new seq owned by this frame; the source keeps echoes
