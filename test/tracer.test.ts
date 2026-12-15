@@ -200,7 +200,10 @@ describe("tracer: seq", () => {
     t.begin();
     t.enter(0, {});
     t.at(1, {});
-    expect(() => a.push(2)).toThrow("not in spike 1");
+    // push is traced; a write past the end by index is not
+    expect(() => {
+      a[1] = 2;
+    }).toThrow("not in spike 1");
   });
 });
 
