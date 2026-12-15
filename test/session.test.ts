@@ -221,3 +221,53 @@ export function f(): number {
     expect(p.store.snapshot()).toEqual(trace.init);
   });
 });
+
+describe("session: a for-of over what a traced function returns", () => {
+  const src = `class N { v: number; constructor(v: number) { this.v = v } }
+function rest(a: number[]): number[] {
+  return [a[1], a[2]]
+}
+/** @action */
+export function f(a: number[]): number {
+  const p = a[0]
+  let t = p
+  for (const x of rest(a)) {
+    t += x
+  }
+  for (const n of [new N(1), new N(2)]) t += n.v
+  for (const y of a) t += y
+  return t
+}
+`;
+
+  it("the call, its reads and what it makes belong to the loop's first test", () => {
+    const s = new Session(transform("f", src));
+    const trace = s.run("f", [s.seq("a", [5, 6, 7])]);
+    expect(s.returned).toBe(5 + 13 + 3 + 18);
+    const text = (at: number): string => {
+      const r = trace.source.ranges[at];
+      return trace.source.files[0].text.slice(r.start, r.end);
+    };
+    const enter = trace.steps.findIndex((st) => st.kind === "enter" && st.span === 1);
+    const exit = trace.steps.findIndex((st) => st.kind === "exit" && st.span === 1);
+    // the statement before the loop, then the header with the call in it. the header's first step has no op, and stays
+    expect(text(trace.steps[enter - 2].at)).toBe("let t = p");
+    expect([text(trace.steps[enter - 1].at), trace.steps[enter - 1].kind]).toEqual(["const x of rest(a)", "stmt"]);
+    const back = trace.steps[exit + 1];
+    expect([text(back.at), back.kind, back.result, back.span]).toEqual(["const x of rest(a)", "test", true, 0]);
+    expect(trace.steps.filter((st) => text(st.at) === "const x of rest(a)" && st.kind === "test").map((st) => st.result)).toEqual([true, true, false]);
+    const adds = trace.steps.filter((st) => st.ops.some((o) => o.o === "add"));
+    expect(adds.map((st) => [text(st.at), st.kind])).toEqual([["const n of [new N(1), new N(2)]", "test"]]);
+    const p = new Player(trace);
+    while (p.next());
+    while (p.prev());
+    expect(p.store.snapshot()).toEqual(trace.init);
+  });
+
+  it("an object literal as the iterable is a value, not the thunk's block", () => {
+    const lit = "/** @action */\nexport function g(): number {\n  let t = 0\n  for (const x of { *[Symbol.iterator]() { yield 1; yield 2 } }) t += x\n  return t\n}\n";
+    const s = new Session(transform("g", lit));
+    s.run("g", []);
+    expect(s.returned).toBe(3);
+  });
+});

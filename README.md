@@ -23,7 +23,7 @@ dijkstra runs on an 8-vertex teaching graph (`algos/dijkstra.ts`, `demo/graphs.t
 
 - two store shapes. `keyed` is a map or a set (a member maps to `true`); removing a key is a `set` op with no `v`, so there are still nine ops. `graph` is data the scene hands the session before an action (`session.graph(name, data)`); the algorithm only reads it through `g.out(u)`, and each arc pulled is a read of that edge
 - a plain object is a value, `{ $rec: fields }`, so a queue entry `{ v, d }` is a seq item with its own id
-- `for (const x of xs)` is instrumented: one test step per pull, true with the element and false at the end
+- `for (const x of xs)` is instrumented: one test step per pull, true with the element and false at the end. the iterable runs inside the first of them, so a call in it belongs to the loop's line
 - an empty `[]`, a `new Map` or a `new Set` bound at its declaration is tracked under the local's name and kept for the rest of the session. a second run in one session makes `dist#2`, so the demo starts a session per run
 - `push` is an `ins` with an id that is never reused; `pop` is a `del`. the textbook heap pop (`top = h[0]; h[0] = h[last]; h.pop()`) lifts the nearest entry into `top`, moves the last entry up and drops the slot it left
 - settled, frontier and tentative distance are a lens in the scene (`demo/graph-scene.ts`), not directives. frontier: has a distance, not settled

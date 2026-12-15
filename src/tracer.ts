@@ -264,16 +264,23 @@ export class Tracer {
     range: number,
     locals: () => Record<string, unknown>,
     name: string,
-    it: Iterable<T>,
+    from: Iterable<T> | (() => Iterable<T>),
     note?: (x: T) => string,
   ): Generator<T, void, undefined> {
-    const loc = typeof it === "object" && it !== null ? this.locs.get(it) : undefined;
-    const seq = loc ? (this.seqs.get(loc.s) as T[] | undefined) : undefined;
-    const iter = seq ? null : it[Symbol.iterator]();
-    let open = !!iter; // closed by the loop only when it stops early, as for-of does
+    let loc: Loc | undefined;
+    let seq: T[] | undefined;
+    let iter: Iterator<T> | null = null;
+    let open = false; // closed by the loop only when it stops early, as for-of does
     try {
       for (let k = 0; ; k++) {
         this.at(range, locals());
+        if (k === 0) {
+          // inside the first test's step. a call in it closes that one and reopens it, so `cur` is read after
+          const it = typeof from === "function" ? from() : from;
+          loc = typeof it === "object" && it !== null ? this.locs.get(it) : undefined;
+          seq = loc ? (this.seqs.get(loc.s) as T[] | undefined) : undefined;
+          iter = seq ? null : it[Symbol.iterator]();
+        }
         const c = this.cur as Open;
         c.step.kind = "test";
         c.step.result = false;

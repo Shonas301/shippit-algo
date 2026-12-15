@@ -278,14 +278,16 @@ export function transform(name: string, source: string, opts: { directives?: boo
       }
       const name = one.name.text;
       const expr = stmt.expression;
-      // a test step per pull. the locals are a thunk read at each pull; the loop name is unbound where it is made,
+      // a test step per pull. the iterable is a thunk, run inside the first of them; parens keep a leading { a value.
+      // the locals are a thunk read at each pull; the loop name is unbound where it is made,
       // and an outer local it shadows is unreachable there, so neither is in it
       const id = addRange(init.getStart(sf), expr.end, `${ctx.fname}:${ctx.n++}`);
       const step = take(line, ["step"]).find((d): d is Extract<Directive, { kind: "step" }> => d.kind === "step");
-      edits.push({ pos: expr.getStart(sf), text: `$.each(${id}, () => (${localsOf(ctx, name)}), ${JSON.stringify(name)}, ` });
+      const [lp, rp] = display[expr.getStart(sf)] === "{" ? ["(", ")"] : ["", ""];
+      edits.push({ pos: expr.getStart(sf), text: `$.each(${id}, () => (${localsOf(ctx, name)}), ${JSON.stringify(name)}, () => ${lp}` });
       rewriteNews(expr);
       // the caption takes the loop name as its argument
-      edits.push({ pos: expr.end, text: on && step ? `, (${name}) => ${template(step.text)})` : ")" });
+      edits.push({ pos: expr.end, text: rp + (on && step ? `, (${name}) => ${template(step.text)})` : ")") });
       ctx.scope.push([name]);
       visitStatement(stmt.statement, ctx, false);
       ctx.scope.pop();

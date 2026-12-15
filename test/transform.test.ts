@@ -27,8 +27,8 @@ function runStub(code: string): Record<string, unknown> {
     xn: (v: unknown) => v,
     bind: (_: string, v: unknown) => v,
     // calls both thunks at every pull, so a name they can't reach throws here
-    each: function* (_r: number, locals: () => unknown, _n: string, it: Iterable<unknown>, note?: (x: unknown) => string) {
-      for (const x of it) {
+    each: function* (_r: number, locals: () => unknown, _n: string, it: () => Iterable<unknown>, note?: (x: unknown) => string) {
+      for (const x of it()) {
         locals();
         note?.(x);
         yield x;
@@ -240,7 +240,7 @@ export function sum(xs: number[]): number {
   it("wraps the iterable: range, a locals thunk without the loop name, the name, the caption taking it", () => {
     const build = transform("sum", src);
     expect(build.code).toContain(
-      'for (const x of $.each(2, () => ({ xs, t }), "x", xs, (x) => `take ${x}`)) { $.at(3, { xs, t, x }); t += x }',
+      'for (const x of $.each(2, () => ({ xs, t }), "x", () => xs, (x) => `take ${x}`)) { $.at(3, { xs, t, x }); t += x }',
     );
     const r = build.ranges[2];
     expect(build.display.slice(r.start, r.end)).toBe("const x of xs");
@@ -249,7 +249,7 @@ export function sum(xs: number[]): number {
 
   it("drops the caption with directives off and keeps the rest", () => {
     const build = transform("sum", src, { directives: false });
-    expect(build.code).toContain('for (const x of $.each(2, () => ({ xs, t }), "x", xs)) { $.at(3, { xs, t, x }); t += x }');
+    expect(build.code).toContain('for (const x of $.each(2, () => ({ xs, t }), "x", () => xs)) { $.at(3, { xs, t, x }); t += x }');
     expect(build.ranges).toEqual(transform("sum", src).ranges);
   });
 
@@ -263,7 +263,7 @@ export function sum(xs: number[]): number {
     expect(() => transform("f", f("for (x of [1])"))).toThrow(/for-of on line 3/);
     expect(() => transform("f", f("for (var y of xs)"))).toThrow(/for-of on line 3/);
     expect(() => transform("f", f("for await (const y of xs)"))).toThrow(/for-of on line 3/);
-    expect(transform("f", f("for (let y of xs)")).code).toContain('for (let y of $.each(2, () => ({ xs, x }), "y", xs)) {');
+    expect(transform("f", f("for (let y of xs)")).code).toContain('for (let y of $.each(2, () => ({ xs, x }), "y", () => xs)) {');
   });
 
   it("a @fold on the loop line attaches to nothing", () => {
@@ -274,7 +274,7 @@ export function sum(xs: number[]): number {
   it("an outer local the loop name shadows is left out of the header's locals: it is unreachable there", () => {
     const shadow = "export function f(xs: number[]): number {\n  let x = 10\n  for (const x of xs) x\n  return x\n}";
     const code = transform("f", shadow).code;
-    expect(code).toContain('for (const x of $.each(2, () => ({ xs }), "x", xs)) { $.at(3, { xs, x }); x }');
+    expect(code).toContain('for (const x of $.each(2, () => ({ xs }), "x", () => xs)) { $.at(3, { xs, x }); x }');
     expect((runStub(code).f as (xs: number[]) => number)([1, 2])).toBe(10);
   });
 
@@ -291,8 +291,8 @@ export function sum(xs: number[]): number {
   return t
 }`;
     const code = transform("f", nested).code;
-    expect(code).toContain('for (const xs of $.each(2, () => ({ xss, t }), "xs", xss)) {\n');
-    expect(code).toContain('for (const x of $.each(3, () => ({ xss, t, xs }), "x", xs)) {\n');
+    expect(code).toContain('for (const xs of $.each(2, () => ({ xss, t }), "xs", () => xss)) {\n');
+    expect(code).toContain('for (const x of $.each(3, () => ({ xss, t, xs }), "x", () => xs)) {\n');
     expect(code).toContain("if ($.test($.at(4, { xss, t, xs, x }), x < 0)) { $.at(5, { xss, t, xs, x }); continue }");
     expect(code).toContain("if ($.test($.at(6, { xss, t, xs, x }), x > 9)) { $.at(7, { xss, t, xs, x }); break }");
     expect(code).toContain("$.at(8, { xss, t, xs, x }); t += x");
@@ -317,12 +317,12 @@ export function run(): number | undefined {
     const build = transform("x", expand);
     expect(build.code).toContain('$.anno([{ name: "current", kind: "role", get: () => $.slot(g, u) }]);');
     expect(build.code).toContain(
-      'for (const e of $.each(1, () => ({ g, u, dist }), "e", g.out(u), (e) => `another edge out of ${u}? ${e.id}, length ${e.w}`)) {',
+      'for (const e of $.each(1, () => ({ g, u, dist }), "e", () => g.out(u), (e) => `another edge out of ${u}? ${e.id}, length ${e.w}`)) {',
     );
     expect(build.code).toContain('$.at(2, { g, u, dist, e }); const d = $.bind("d", $.xn(dist.get(u)! + e.w))');
     expect((runStub(build.code).run as () => number | undefined)()).toBe(3);
     const bare = transform("x", expand, { directives: false });
-    expect(bare.code).toContain('for (const e of $.each(1, () => ({ g, u, dist }), "e", g.out(u))) {');
+    expect(bare.code).toContain('for (const e of $.each(1, () => ({ g, u, dist }), "e", () => g.out(u))) {');
     expect(bare.ranges).toEqual(build.ranges);
   });
 });
