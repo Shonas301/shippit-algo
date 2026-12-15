@@ -116,11 +116,11 @@ export class Stage {
       }
       p.setAttribute("d", `M ${a.x} ${a.y} L ${b.x} ${b.y}`);
       p.setAttribute("class", `gedge${e.tree ? " tree" : ""}${e.read ? " read" : ""}`);
-      // the length, a little off the middle along the edge's normal
+      // the length, a little off the middle along the edge's normal, on the side away from a vertex's distance
       const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
       const nx = -(b.y - a.y) / len;
       const ny = (b.x - a.x) / len;
-      text(this.deco, (a.x + b.x) / 2 + nx * 11, (a.y + b.y) / 2 + ny * 11 + 4, e.label, `glen${e.read ? " live" : e.tree ? "" : " dimtext"}`);
+      text(this.deco, (a.x + b.x) / 2 - nx * 11, (a.y + b.y) / 2 - ny * 11 + 4, e.label, `glen${e.read ? " live" : e.tree ? "" : " dimtext"}`);
     }
     for (const [id, p] of this.gedges) {
       if (keepE.has(id)) continue;
@@ -182,9 +182,11 @@ export class Stage {
     const HB = opts.bar ?? 140;
     const PITCH = HB + REG + 76; // one row line to the next
     const keep = new Set<string>();
+    const lift = opts.lifts ? HB + 44 : 0;
     if (!sc.rows.length) {
       this.prune(this.items, keep);
-      return top;
+      // under a graph, keep the room one row takes: the graph stays put when its queue appears
+      return top ? top + 16 + REG + lift + HB + 72 : top;
     }
     const roots = sc.rows.filter((r) => !r.parent);
     const lineOf = (r: Row): number => (r.parent ? roots.length + r.depth - 1 : roots.indexOf(r));
@@ -192,7 +194,6 @@ export class Stage {
     const cols = Math.max(1, ...roots.map((r) => r.slots.length));
     const slotW = clamp((W - 80) / cols, 14, 64);
     const x0 = (W - cols * slotW) / 2;
-    const lift = opts.lifts ? HB + 44 : 0;
     const base0 = top + 16 + REG + lift + HB;
     const baseOf = (line: number): number => base0 + line * PITCH;
 
