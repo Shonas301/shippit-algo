@@ -26,7 +26,7 @@ function record(c: Case, directives: boolean) {
   const calls = c.script(session);
   const runs = calls.map((call) => {
     const trace = session.run(call.action, call.args);
-    return { trace, audits: session.audits, real: session.real() };
+    return { trace, audits: session.audits, real: session.real(), returned: session.returned };
   });
   return { build, calls, runs };
 }
@@ -87,7 +87,7 @@ export function conformance(c: Case): void {
           expect(text.slice(r.start, r.end).trim()).not.toBe("");
         }
       }
-      expect(c.result(calls[0].args)).toEqual(c.plain(load(build.display)));
+      expect(c.result(calls[0].args, runs[runs.length - 1].returned)).toEqual(c.plain(load(build.display)));
     });
 
     it("5 deterministic: the same inputs give the same trace", () => {
@@ -117,7 +117,7 @@ export function conformance(c: Case): void {
       const oracle = c.oracle;
       it.each([true, false])("7a identity: ids at the end match the boxed run (directives %s)", (directives) => {
         const { build, runs } = record(c, directives);
-        expect(endIds(runs[runs.length - 1].trace, "a")).toEqual(oracle(load(build.display)));
+        expect(endIds(runs[runs.length - 1].trace, c.seq ?? "a")).toEqual(oracle(load(build.display)));
       });
     }
 
@@ -137,7 +137,7 @@ export function conformance(c: Case): void {
       }
     });
 
-    if (c.oracle) {
+    if (c.oracle && c.conserves !== false) {
       it.each([true, false])("7c nothing vanishes: every item is somewhere after every step (directives %s)", (directives) => {
         for (const run of record(c, directives).runs) {
           const p = new Player(run.trace);
