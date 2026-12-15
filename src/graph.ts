@@ -1,3 +1,4 @@
+import { setOwn } from "./bag";
 import type { Fields, GraphEdge, Scalar, Struct } from "./contract";
 
 // a graph as data: what a scene hands the session, and what a plain run walks. browser-safe
@@ -10,7 +11,7 @@ export type GraphStruct = Extract<Struct, { shape: "graph" }>;
 
 export function graphStruct(data: GraphData): GraphStruct {
   const verts: Record<string, Fields> = {};
-  for (const [id, f] of Object.entries(data.vertices)) verts[id] = { ...f };
+  for (const [id, f] of Object.entries(data.vertices)) setOwn(verts, id, { ...f });
   const edges: Record<string, GraphEdge> = {};
   for (const { id: given, from, to, ...rest } of data.edges) {
     const id = given ?? `${from}${data.directed ? ">" : "-"}${to}`;
@@ -20,8 +21,8 @@ export function graphStruct(data: GraphData): GraphStruct {
     if (Object.hasOwn(edges, id)) throw new Error(`graph: two edges are called ${id}; give one an id`);
     if (Object.hasOwn(verts, id)) throw new Error(`graph: ${id} is both a vertex and an edge`);
     const f: Fields = {};
-    for (const [k, v] of Object.entries(rest)) if (v !== undefined) f[k] = v;
-    edges[id] = { from, to, f };
+    for (const [k, v] of Object.entries(rest)) if (v !== undefined) setOwn(f, k, v);
+    setOwn(edges, id, { from, to, f });
   }
   return { shape: "graph", ...(data.directed && { directed: true as const }), verts, edges };
 }

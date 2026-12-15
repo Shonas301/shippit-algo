@@ -114,6 +114,18 @@ describe("graph view", () => {
     expect(g.vertices.map((v) => [Math.round(v.x), Math.round(v.y)])).toEqual([[1, 0], [-1, 0]]);
   });
 
+  it.each(["constructor", "__proto__", "toString"])("a vertex called %s is unseen until it has a distance", (k) => {
+    const s = new Session(transform("dijkstra", DIJKSTRA));
+    const graph = { vertices: Object.fromEntries([["A", {}], [k, {}]]), edges: [{ from: "A", to: k, w: 3 }] };
+    const t = s.run("dijkstra", [s.graph("g", graph), "A"]);
+    const p = new Player(t);
+    expect(states(scene(p.store.snapshot(), t, null, LENS))).toEqual([["A", "unseen", ""], [k, "unseen", ""]]);
+    while (p.next());
+    const end = scene(p.store.snapshot(), t, null, LENS);
+    expect(states(end)).toEqual([["A", "settled", "0"], [k, "settled", "3"]]);
+    expect(tree(end)).toEqual([`A-${k}`]);
+  });
+
   it("the structures the lens reads are not rows, a tree or bookkeeping", () => {
     for (const sc of r.all) {
       expect(sc.rows.map((x) => x.s).filter((s) => s !== "pq")).toEqual([]);

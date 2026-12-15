@@ -41,4 +41,17 @@ describe("graph data", () => {
     expect(() => graphStruct({ vertices: { A: {}, B: {}, "A-B": {} }, edges: [{ from: "A", to: "B" }] })).toThrow(/both a vertex and an edge/);
     expect(() => plainGraph(TRI).out("Z")).toThrow(/no vertex Z/);
   });
+
+  it.each(["constructor", "__proto__", "toString"])("a vertex, an edge and a field can be called %s", (k) => {
+    const st = graphStruct({
+      vertices: Object.fromEntries([[k, { x: 1 }], ["B", { x: 2 }]]),
+      edges: [{ from: k, to: "B", ...Object.fromEntries([[k, 7]]) }],
+    });
+    expect(Object.keys(st.verts)).toEqual([k, "B"]);
+    expect(st.verts[k]).toEqual({ x: 1 });
+    expect(Object.entries(st.edges[`${k}-B`].f)).toEqual([[k, 7]]);
+    const named = graphStruct({ vertices: { A: {}, B: {} }, edges: [{ id: k, from: "A", to: "B" }] });
+    expect(Object.keys(named.edges)).toEqual([k]);
+    expect(plainGraph({ vertices: { A: {}, B: {} }, edges: [{ id: k, from: "A", to: "B" }] }).out("A")).toEqual([{ id: k, to: "B" }]);
+  });
 });

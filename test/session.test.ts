@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Trace } from "../src/contract";
 import { Player } from "../src/player";
 import { Session as Runtime } from "../src/runtime";
 import { compile, moduleSource, Session } from "../src/session";
+import { project } from "../src/store";
 import { transform } from "../src/transform";
 import { INSERTION } from "./cases";
 
@@ -123,5 +125,68 @@ export function f(): number {
     while (p.next());
     while (p.prev());
     expect(p.store.snapshot()).toEqual(trace.init);
+  });
+});
+
+describe("session: keys and locals named like an Object.prototype member", () => {
+  const src = `/** @action */
+export function f(k: string): number {
+  const m = new Map<string, number>()
+  const seen = new Set<string>()
+  m.set(k, 1)
+  m.set(k, 2)
+  seen.add(k)
+  const n = m.get(k)!
+  m.delete(k)
+  m.set(k, 3)
+  return n
+}
+`;
+  const skip = (s: string): boolean => s.startsWith("frame") || s.startsWith("anno:");
+  // to the end, against the real structures, and back; then the same through a clone and through json
+  const check = (s: Session, trace: Trace): void => {
+    for (const t of [trace, structuredClone(trace), JSON.parse(JSON.stringify(trace)) as Trace]) {
+      expect(t).toEqual(trace);
+      const p = new Player(t);
+      while (p.next());
+      expect(Object.entries(project(p.store.snapshot(), skip))).toEqual(Object.entries(s.real()));
+      while (p.prev());
+      expect(p.store.snapshot()).toEqual(trace.init);
+    }
+  };
+
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"])("%s as a key of a map and a set", (k) => {
+    const s = new Session(transform("f", src));
+    const trace = s.run("f", [k]);
+    expect(s.returned).toBe(2);
+    const sets = trace.steps.flatMap((st) => st.ops).filter((o) => o.o === "set" && (o.at.s === "m" || o.at.s === "seen"));
+    expect(sets).toEqual([
+      { o: "set", at: { s: "m", k }, v: 1 },
+      { o: "set", at: { s: "m", k }, v: 2, was: 1 },
+      { o: "set", at: { s: "seen", k }, v: true },
+      { o: "set", at: { s: "m", k }, was: 2 },
+      { o: "set", at: { s: "m", k }, v: 3 },
+    ]);
+    const real = s.real() as Record<string, Record<string, unknown>>;
+    expect(Object.entries(real.m)).toEqual([[k, 3]]);
+    expect(Object.entries(real.seen)).toEqual([[k, true]]);
+    const p = new Player(trace);
+    while (p.next());
+    expect(Object.entries((p.store.struct("m") as { vals: object }).vals)).toEqual([[k, 3]]);
+    check(s, trace);
+  });
+
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"])("%s as a local, and as a structure's name", (k) => {
+    const s = new Session(transform("g", `/** @action */\nexport function g(): void {\n  let ${k} = 1\n  ${k} = 2\n  const end = 0\n}\n`));
+    const trace = s.run("g", []);
+    expect(trace.steps.flatMap((st) => st.ops).filter((o) => o.o === "set")).toEqual([
+      { o: "set", at: { s: "frame0", k }, v: 1 },
+      { o: "set", at: { s: "frame0", k }, v: 2, was: 1 },
+    ]);
+    check(s, trace);
+    const made = new Session(transform("h", `/** @action */\nexport function h(): void {\n  const ${k} = new Map([["a", 1]])\n}\n`));
+    const t = made.run("h", []);
+    expect(Object.keys(made.real())).toEqual([k]);
+    check(made, t);
   });
 });

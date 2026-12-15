@@ -1,3 +1,4 @@
+import { own, setOwn } from "./bag";
 import type { Fields, Held, Item, Loc, Op, Shape, Snapshot, Struct, StructId, Val } from "./contract";
 
 export type Plain = Record<StructId, unknown>;
@@ -23,26 +24,30 @@ export class Store {
   }
 
   struct(s: StructId): Struct {
-    const st = this.structs[s];
+    const st = own(this.structs, s);
     if (!st) throw new Error(`store: no structure ${s}`);
     return st;
+  }
+
+  has(s: StructId): boolean {
+    return Object.hasOwn(this.structs, s);
   }
 
   get(at: Loc): Val | undefined {
     const st = this.struct(at.s);
     if (st.shape === "seq") return this.item(at).v;
-    if (st.shape === "nodes") return this.el(at).f[at.f as string];
-    if (st.shape === "graph") return this.gfields(at)[at.f as string];
-    return st.vals[String(at.k)]; // vars and keyed
+    if (st.shape === "nodes") return own(this.el(at).f, at.f as string);
+    if (st.shape === "graph") return own(this.gfields(at), at.f as string);
+    return own(st.vals, String(at.k)); // vars and keyed
   }
 
   apply(op: Op): void {
     switch (op.o) {
       case "new":
-        if (this.structs[op.s]) throw new Error(`store: structure ${op.s} already exists`);
-        this.structs[op.s] = empty(op.shape);
+        if (this.has(op.s)) throw new Error(`store: structure ${op.s} already exists`);
+        setOwn(this.structs, op.s, empty(op.shape));
         if (op.from) {
-          const st = this.structs[op.s];
+          const st = this.struct(op.s);
           if (st.shape !== "seq") throw new Error(`store: only a seq is cut from somewhere: ${op.s}`);
           st.from = structuredClone(op.from);
         }
@@ -84,8 +89,8 @@ export class Store {
         delete this.structs[op.s];
         return;
       case "drop":
-        if (this.structs[op.s]) throw new Error(`store: structure ${op.s} already exists`);
-        this.structs[op.s] = structuredClone(op.was);
+        if (this.has(op.s)) throw new Error(`store: structure ${op.s} already exists`);
+        setOwn(this.structs, op.s, structuredClone(op.was));
         return;
       case "add":
         this.rmEl(op.at);
@@ -120,7 +125,7 @@ export class Store {
   }
 
   private el(at: Loc): { cls: string; f: Record<string, Val> } {
-    const el = this.nodes(at)[at.k as string];
+    const el = own(this.nodes(at), at.k as string);
     if (!el) throw new Error(`store: no element ${fmt(at)}`);
     return el;
   }
@@ -130,7 +135,7 @@ export class Store {
     const st = this.struct(at.s);
     if (st.shape !== "graph") throw new Error(`store: ${at.s} is not a graph`);
     const k = String(at.k);
-    const f = Object.hasOwn(st.verts, k) ? st.verts[k] : Object.hasOwn(st.edges, k) ? st.edges[k].f : undefined;
+    const f = own(st.verts, k) ?? own(st.edges, k)?.f;
     if (!f || at.f === undefined) throw new Error(`store: no element ${fmt(at)}`);
     return f;
   }
@@ -162,7 +167,7 @@ export class Store {
   // the item a local holds, if any
   heldBy(at: Loc): Held | undefined {
     const st = this.struct(at.s);
-    return st.shape === "vars" ? st.held?.[at.k as string] : undefined;
+    return st.shape === "vars" && st.held ? own(st.held, at.k as string) : undefined;
   }
 
   // takes the item out of a place. a seq slot gets `left` in its stead; a local just lets go
@@ -175,7 +180,7 @@ export class Store {
       return it;
     }
     if (st.shape !== "vars") throw new Error(`store: ${fmt(at)} can't hold an item`);
-    const it = st.held?.[at.k as string];
+    const it = this.heldBy(at);
     if (!it || !st.held) throw new Error(`store: ${fmt(at)} holds no item`);
     delete st.held[at.k as string];
     if (!Object.keys(st.held).length) delete st.held;
@@ -190,9 +195,9 @@ export class Store {
       return this.place(at, echo ? { id, v, echo } : { id, v });
     }
     if (st.shape !== "vars") throw new Error(`store: ${fmt(at)} can't hold an item`);
-    if (st.held?.[at.k as string]) throw new Error(`store: ${fmt(at)} already holds an item`);
+    if (this.heldBy(at)) throw new Error(`store: ${fmt(at)} already holds an item`);
     if (!from) throw new Error(`store: ${fmt(at)} needs the seq slot its item left`);
-    (st.held ??= {})[at.k as string] = structuredClone({ ...item, from });
+    setOwn((st.held ??= {}), at.k as string, structuredClone({ ...item, from }));
   }
 
   private place(at: Loc, item: Item): void {
@@ -214,8 +219,8 @@ export class Store {
 
   private addEl(at: Loc, cls: string, v: Record<string, Val>): void {
     const els = this.nodes(at);
-    if (els[at.k as string]) throw new Error(`store: element ${fmt(at)} already exists`);
-    els[at.k as string] = { cls, f: structuredClone(v) };
+    if (Object.hasOwn(els, at.k as string)) throw new Error(`store: element ${fmt(at)} already exists`);
+    setOwn(els, at.k as string, { cls, f: structuredClone(v) });
   }
 
   private rmEl(at: Loc): void {
@@ -233,7 +238,7 @@ export class Store {
     const bag = st.shape === "nodes" ? this.el(at).f : st.shape === "graph" ? this.gfields(at) : st.vals;
     const key = st.shape === "nodes" || st.shape === "graph" ? (at.f as string) : String(at.k);
     if (v === undefined) delete bag[key];
-    else bag[key] = v;
+    else setOwn(bag, key, v);
   }
 
   private swap(a: Loc, b: Loc): void {
@@ -252,7 +257,7 @@ export function project(snap: Snapshot, skip: (s: StructId) => boolean = () => f
   const out: Plain = {};
   for (const [s, st] of Object.entries(snap)) {
     if (skip(s)) continue;
-    out[s] =
+    const plain =
       st.shape === "seq"
         ? st.items.map((i) => i.v)
         : st.shape === "nodes"
@@ -260,6 +265,7 @@ export function project(snap: Snapshot, skip: (s: StructId) => boolean = () => f
           : st.shape === "graph"
             ? { ...(st.directed && { directed: true }), verts: st.verts, edges: st.edges }
             : st.vals;
+    setOwn(out, s, plain);
   }
   return out;
 }

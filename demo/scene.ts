@@ -1,3 +1,4 @@
+import { own } from "../src/bag";
 import type { Loc, Op, Snapshot, SpanInst, Step, Struct, StructId, Trace, Val } from "../src/contract";
 import { graphView, type GraphView, type Lens } from "./graph-scene";
 
@@ -151,7 +152,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
   const live: SpanInst[] = trace.spans.filter((sp) => snap[sp.frame]?.shape === "vars");
   const top = live[live.length - 1];
   const vars = (s: StructId): Extract<Struct, { shape: "vars" }> | null => {
-    const st = snap[s];
+    const st = own(snap, s);
     return st?.shape === "vars" ? st : null;
   };
 
@@ -168,7 +169,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
   const rows: Row[] = [];
   for (const [s, st] of Object.entries(snap)) {
     if (st.shape !== "seq") continue;
-    const o = st.from && snap[st.from.s] ? st.from : null;
+    const o = st.from && own(snap, st.from.s) ? st.from : null;
     rows.push({
       s,
       label: names.get(s)?.join(" / ") ?? s,
@@ -204,7 +205,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
       label: valText(it.v),
       name,
       frame: sp.frame,
-      over: snap[it.from.s]?.shape === "seq" ? { s: it.from.s, k: it.from.k as number } : null,
+      over: own(snap, it.from.s)?.shape === "seq" ? { s: it.from.s, k: it.from.k as number } : null,
     })),
   );
 
@@ -234,7 +235,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
         else roles.delete(name);
       } else if (isRange(v)) {
         // clamped to its seq: a heap's children can name slots past the end
-        const st = snap[v.$range.s];
+        const st = own(snap, v.$range.s);
         const len = st?.shape === "seq" ? st.items.length : Infinity;
         const clamp = (n: number): number => Math.max(0, Math.min(n, len));
         regions.set(name, { name, s: v.$range.s, from: clamp(v.$range.from), to: clamp(v.$range.to), live: isTop });
@@ -268,7 +269,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
       frame: sp.frame,
       name: trace.source.spans.find((d) => d.id === sp.def)?.name ?? `span ${sp.def}`,
       current: sp === top,
-      locals: Object.entries(fr?.vals ?? {}).map(([name, v]) => ({ name, text: valText(v), held: name in hold })),
+      locals: Object.entries(fr?.vals ?? {}).map(([name, v]) => ({ name, text: valText(v), held: Object.hasOwn(hold, name) })),
     };
   });
 
@@ -288,7 +289,7 @@ type TreeCtx = {
 export function layoutTree(s: StructId, st: Extract<Struct, { shape: "nodes" }>, ctx: TreeCtx): Tree {
   const els = st.els;
   const refTo = (v: Val | undefined): string | null =>
-    isRef(v) && v.$ref.s === s && typeof v.$ref.k === "string" && els[v.$ref.k] ? v.$ref.k : null;
+    isRef(v) && v.$ref.s === s && typeof v.$ref.k === "string" && Object.hasOwn(els, v.$ref.k) ? v.$ref.k : null;
   const ids = Object.keys(els).sort((a, b) => num(a) - num(b));
   const isNode = (id: string): boolean => "left" in els[id].f || "right" in els[id].f;
   const nodeIds = ids.filter(isNode);

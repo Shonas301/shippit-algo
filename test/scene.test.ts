@@ -46,6 +46,15 @@ describe("seq rows", () => {
     expect(end.rows[0].slots.some((x) => x.echo)).toBe(false);
   });
 
+  it("a local called toString is not held because another one is", () => {
+    const t = sortTrace(QUICKSORT, "quicksort", [1]);
+    const snap: Snapshot = {
+      a: { shape: "seq", items: [{ id: "a~1", v: 1, echo: true }] },
+      frame0: { shape: "vars", vals: { key: 1, toString: 2 }, held: { key: { id: "a:0", v: 1, from: { s: "a", k: 0 } } } },
+    };
+    expect(scene(snap, t, null).stack[0].locals.map((l) => [l.name, l.held])).toEqual([["key", true], ["toString", false]]);
+  });
+
   it("read and written slots follow the current step", () => {
     const t = sortTrace(QUICKSORT, "quicksort", [5, 2, 8, 2]);
     const all = scenes(t);

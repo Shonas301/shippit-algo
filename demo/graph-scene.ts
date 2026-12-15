@@ -1,3 +1,4 @@
+import { own } from "../src/bag";
 import type { Loc, Snapshot, SpanInst, Step, StructId, Val } from "../src/contract";
 
 // pure: a graph in the store plus the structures a lens attaches to it, as something drawable.
@@ -25,11 +26,11 @@ const scalar = (v: Val | undefined): string => (typeof v === "number" || typeof 
 
 // live: the frames still open, outermost first
 export function graphView(snap: Snapshot, live: SpanInst[], step: Step | null, lens: Lens): GraphView | null {
-  const st = snap[lens.graph];
+  const st = own(snap, lens.graph);
   if (st?.shape !== "graph") return null;
   // a lens structure not made yet reads as empty
   const keyed = (s?: StructId): Record<string, Val> => {
-    const k = s ? snap[s] : undefined;
+    const k = s ? own(snap, s) : undefined;
     return k?.shape === "keyed" ? k.vals : {};
   };
   const dist = keyed(lens.dist);
@@ -62,7 +63,7 @@ export function graphView(snap: Snapshot, live: SpanInst[], step: Step | null, l
       id,
       x: typeof f.x === "number" ? f.x : Math.cos(turn),
       y: typeof f.y === "number" ? f.y : Math.sin(turn),
-      dist: scalar(dist[id]),
+      dist: scalar(own(dist, id)),
       state: Object.hasOwn(settled, id) ? "settled" : Object.hasOwn(dist, id) ? "frontier" : "unseen",
       read: reads.has(id),
       written: writes.has(id),
@@ -74,9 +75,9 @@ export function graphView(snap: Snapshot, live: SpanInst[], step: Step | null, l
     id,
     from: e.from,
     to: e.to,
-    label: scalar(e.f[label]),
+    label: scalar(own(e.f, label)),
     directed: !!st.directed,
-    tree: prev[e.to] === e.from || (!st.directed && prev[e.from] === e.to),
+    tree: own(prev, e.to) === e.from || (!st.directed && own(prev, e.from) === e.to),
     read: reads.has(id),
   }));
   return { s: lens.graph, vertices, edges };

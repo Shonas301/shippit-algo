@@ -135,6 +135,54 @@ describe("store", () => {
   });
 });
 
+// names every plain object answers to without having them
+const INHERITED = ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"];
+
+describe("store: a key named like an Object.prototype member", () => {
+  it.each(INHERITED)("%s is absent until it is set, in vars and keyed, and undoes to absent", (k) => {
+    for (const shape of ["vars", "keyed"] as const) {
+      // a snapshot is an ordinary object, so start from one
+      const s = Store.from({ m: { shape, vals: {} } });
+      const before = s.snapshot();
+      expect(s.get({ s: "m", k })).toBeUndefined();
+      const ops: Op[] = [
+        { o: "set", at: { s: "m", k }, v: 5 },
+        { o: "set", at: { s: "m", k }, v: 6, was: 5 },
+        { o: "set", at: { s: "m", k }, was: 6 },
+      ];
+      s.apply(ops[0]);
+      expect(Object.entries((s.snapshot().m as { vals: object }).vals)).toEqual([[k, 5]]);
+      s.apply(ops[1]);
+      expect(s.get({ s: "m", k })).toBe(6);
+      s.apply(ops[2]);
+      expect(s.get({ s: "m", k })).toBeUndefined();
+      for (const op of ops.reverse()) s.undo(op);
+      expect(s.snapshot()).toEqual(before);
+    }
+  });
+
+  it.each(INHERITED)("%s as a structure, an element, a field and a local that holds an item", (k) => {
+    const s = Store.from({ a: { shape: "seq", items: [{ id: "a:0", v: 5 }] }, nodes: { shape: "nodes", els: {} }, f: { shape: "vars", vals: {} } });
+    const before = s.snapshot();
+    expect(() => s.struct(k)).toThrow(`no structure ${k}`);
+    expect(() => s.get({ s: "nodes", k, f: "x" })).toThrow("no element");
+    expect(s.heldBy({ s: "f", k })).toBeUndefined();
+    const ops: Op[] = [
+      { o: "new", s: k, shape: "keyed" },
+      { o: "add", at: { s: "nodes", k }, cls: "Node", v: {} },
+      { o: "set", at: { s: "nodes", k, f: k }, v: 1 },
+      { o: "move", from: { s: "a", k: 0 }, to: { s: "f", k }, echo: { id: "a~1", v: 5, echo: true } },
+    ];
+    for (const op of ops) s.apply(op);
+    expect(s.struct(k)).toEqual({ shape: "keyed", vals: {} });
+    expect(Object.keys(project(s.snapshot()))).toContain(k);
+    expect(s.get({ s: "nodes", k, f: k })).toBe(1);
+    expect(s.heldBy({ s: "f", k })?.id).toBe("a:0");
+    for (const op of ops.reverse()) s.undo(op);
+    expect(s.snapshot()).toEqual(before);
+  });
+});
+
 describe("store: keyed", () => {
   const start = (): Store => new Store({ dist: { shape: "keyed", vals: { A: 0 } } });
 

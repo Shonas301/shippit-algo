@@ -1,3 +1,4 @@
+import { own, setOwn } from "./bag";
 import type { Item, Loc, Op, Snapshot, SpanDef, SpanInst, Step, StructId, Val } from "./contract";
 import { adjacency, arcsOf, graphStruct, type Arc, type GraphData, type GraphStruct } from "./graph";
 import { Store, type Plain } from "./store";
@@ -62,12 +63,12 @@ export class Tracer {
   // ---- structures
 
   seq<T>(name: string, values: T[]): T[] {
-    if (this.store.structs[name]) throw new Error(`tracer: structure ${name} already exists`);
+    if (this.store.has(name)) throw new Error(`tracer: structure ${name} already exists`);
     const target = values.slice();
-    this.store.structs[name] = {
+    setOwn(this.store.structs, name, {
       shape: "seq",
       items: target.map((v, i) => ({ id: `${name}:${i}`, v: this.encode(v) })),
-    };
+    });
     this.born.set(name, target.length);
     return this.track(name, target);
   }
@@ -78,7 +79,7 @@ export class Tracer {
     if (!Array.isArray(target) && !keyed) throw new Error(`tracer: can't track ${name}: not an array, a Map or a Set`);
     if (!this.cur) throw new Error(`tracer: ${name} was made outside a step`);
     let s = name;
-    for (let n = 2; this.store.structs[s] || this.dead.has(s); n++) s = `${name}#${n}`;
+    for (let n = 2; this.store.has(s) || this.dead.has(s); n++) s = `${name}#${n}`;
     if (keyed) return this.keyed(s, target);
     this.emit({ o: "new", s, shape: "seq" });
     this.born.set(s, 0);
@@ -89,11 +90,11 @@ export class Tracer {
 
   // a graph the scene hands in, before any action. the algorithm only reads it: each arc pulled is a read of that edge
   graph(name: string, data: GraphData): { out(u: string): Iterable<Arc> } {
-    if (this.store.structs[name] || this.dead.has(name)) throw new Error(`tracer: structure ${name} already exists`);
+    if (this.store.has(name) || this.dead.has(name)) throw new Error(`tracer: structure ${name} already exists`);
     if (this.stack.length) throw new Error(`tracer: graph ${name} was given during an action`);
     const st = graphStruct(data);
     const adj = adjacency(st);
-    this.store.structs[name] = st;
+    setOwn(this.store.structs, name, st);
     this.graphs.set(name, structuredClone(st));
     const read = (k: string): void => this.read({ s: name, k });
     const g = Object.freeze({
@@ -115,7 +116,7 @@ export class Tracer {
 
   new(cls: Ctor, args: unknown[]): object {
     const target = new (cls as unknown as new (...a: unknown[]) => Record<string, unknown>)(...args);
-    if (!this.store.structs.nodes) this.emit({ o: "new", s: "nodes", shape: "nodes" });
+    if (!this.store.has("nodes")) this.emit({ o: "new", s: "nodes", shape: "nodes" });
     const id = `n${this.nextNode++}`;
     const loc: Loc = { s: "nodes", k: id };
     const proxy = new Proxy(target, {
@@ -317,12 +318,14 @@ export class Tracer {
 
   real(): Plain {
     const out: Plain = {};
-    for (const [s, t] of this.seqs) out[s] = t.map((v) => this.encode(v));
+    for (const [s, t] of this.seqs) setOwn(out, s, t.map((v) => this.encode(v)));
     for (const [s, t] of this.keyeds) {
       const kv: [unknown, unknown][] = t instanceof Set ? [...t].map((k) => [k, true]) : [...t];
-      out[s] = Object.fromEntries(kv.map(([k, v]) => [String(k), this.encode(v)]));
+      setOwn(out, s, Object.fromEntries(kv.map(([k, v]) => [String(k), this.encode(v)])));
     }
-    for (const [s, st] of this.graphs) out[s] = { ...(st.directed && { directed: true }), verts: st.verts, edges: st.edges };
+    for (const [s, st] of this.graphs) {
+      setOwn(out, s, { ...(st.directed && { directed: true }), verts: st.verts, edges: st.edges });
+    }
     if (this.nodes.size) {
       out.nodes = Object.fromEntries(
         [...this.nodes].map(([id, t]) => [id, { cls: t.constructor.name, f: this.fields(t) }]),
@@ -749,7 +752,7 @@ export class Tracer {
       // a role: rebinds only when its slot expression moves; out of range is absent for now
       if (v === null || typeof v !== "object" || !("$ref" in v)) throw new Error(`tracer: role ${def.name} names no slot`);
       const at = v.$ref;
-      const st = this.store.structs[at.s];
+      const st = own(this.store.structs, at.s);
       if (st?.shape === "graph" || st?.shape === "keyed") {
         // a vertex, an edge or a key is its own identity: the role stays a ref. one not there binds nothing
         const k = String(at.k);
