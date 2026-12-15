@@ -13,7 +13,7 @@ one typescript source produces a trace (an initial snapshot plus steps of revers
 
 spike 3: `// @inline` above a pure read helper gives it no span (avl's `height`). an item whose only home is a local is shown in that local's frame (insertion sort's `key`), and conformance 7c checks no item ever vanishes. the counts above are from spike 2; `pnpm test` prints the current ones.
 
-a role (`// @role pivot = a[hi]`) names the item that was in the slot when the slot expression last changed value, stored as `{ $item: id }`. while the expression holds still the role stays with that item: across a swap, into another seq, or held in a local. an index out of range leaves the role absent.
+a role (`// @role pivot = a[hi]`) names the item that was in the slot when the slot expression last changed value, stored as `{ $item: id }`. while the expression holds still the role stays with that item: across a swap, into another seq, or held in a local. an index out of range leaves the role absent. once the item is in no seq and no local (popped, overwritten), the role takes whatever the slot holds now.
 
 a held item carries `from`, the seq slot it was lifted out of, and hovers over that slot. a put-down `move` carries `lifted` so its undo can hold the item again; the item that lands back in a slot drops `from`. a slice's seq, and the `new` op that makes it, carry `from` too: the source seq and the start index.
 

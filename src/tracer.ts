@@ -758,7 +758,8 @@ export class Tracer {
         this.setIfChanged({ s: live.anno, k: def.name }, v);
         continue;
       }
-      // a role: rebinds only when its slot expression moves; out of range is absent for now
+      // a role: rebinds only when its slot expression moves, or its item is in no seq and no local any more.
+      // out of range is absent for now
       if (v === null || typeof v !== "object" || !("$ref" in v)) throw new Error(`tracer: role ${def.name} names no slot`);
       const at = v.$ref;
       const st = own(this.store.structs, at.s);
@@ -770,11 +771,19 @@ export class Tracer {
         continue;
       }
       if (st?.shape !== "seq") throw new Error(`tracer: role ${def.name} names ${at.s}, which is not a seq, a graph or a keyed`);
+      const anno: Loc = { s: live.anno, k: def.name };
+      const had = this.store.get(anno);
+      const gone = had !== null && typeof had === "object" && "$item" in had && !this.store.locate(had.$item) && !this.homes.has(had.$item);
       const k = at.k as number;
-      if (!Number.isInteger(k) || k < 0 || k >= st.items.length) continue;
-      if (live.slots.get(def.name) === key(at)) continue;
+      if (!Number.isInteger(k) || k < 0 || k >= st.items.length) {
+        if (!gone) continue;
+        live.slots.delete(def.name);
+        this.emit({ o: "set", at: anno, was: had });
+        continue;
+      }
+      if (!gone && live.slots.get(def.name) === key(at)) continue;
       live.slots.set(def.name, key(at));
-      this.setIfChanged({ s: live.anno, k: def.name }, { $item: st.items[k].id });
+      this.setIfChanged(anno, { $item: st.items[k].id });
     }
   }
 }

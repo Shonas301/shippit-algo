@@ -552,6 +552,85 @@ describe("tracer: annotations", () => {
     const sets = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "set" && o.at.s === "anno:0");
     expect(sets).toEqual([{ o: "set", at: { s: "anno:0", k: "r" }, v: { $item: "a:1" } }]);
   });
+
+  // the ops on a role called `next` over a seq q, per step
+  const nextOps = (t: Tracer): Op[][] => t.steps.map((s) => s.ops.filter((o) => "at" in o && o.at.s === "anno:0"));
+  const NEXT = { s: "anno:0", k: "next" };
+
+  it("a role whose item has left the store takes what its slot holds now", () => {
+    const t = new Tracer(defs);
+    const q = t.seq("q", [] as number[]);
+    t.begin();
+    t.enter(0, {});
+    t.anno([{ name: "next", kind: "role", get: () => t.slot(q, 0) }]);
+    for (const [r, fn] of [() => q.push(1), () => q.pop(), () => q.push(2), () => {}].entries()) {
+      t.at(r + 1, {});
+      fn();
+    }
+    t.exit(0);
+    t.finish();
+    expect(nextOps(t)).toEqual([
+      [],
+      [{ o: "set", at: NEXT, v: { $item: "q:0" } }],
+      [{ o: "set", at: NEXT, was: { $item: "q:0" } }], // out of range: absent
+      [{ o: "set", at: NEXT, v: { $item: "q:1" } }],
+      [],
+      [],
+    ]);
+  });
+
+  it("a role whose item is overwritten takes the one that came in, in the same step", () => {
+    const t = new Tracer(defs);
+    const q = t.seq("q", [1, 2]);
+    t.begin();
+    t.enter(0, {});
+    t.anno([{ name: "next", kind: "role", get: () => t.slot(q, 0) }]);
+    t.at(1, {});
+    t.at(2, {});
+    q[0] = xe(t, q, 1);
+    t.exit(0);
+    t.finish();
+    expect(nextOps(t)[2]).toEqual([{ o: "set", at: NEXT, v: { $item: "q:1" }, was: { $item: "q:0" } }]);
+  });
+
+  it("a role follows its item to another slot while its slot expression holds still", () => {
+    const t = new Tracer(defs);
+    const q = t.seq("q", [1, 2]);
+    t.begin();
+    t.enter(0, {});
+    t.anno([{ name: "next", kind: "role", get: () => t.slot(q, 0) }]);
+    t.at(1, {});
+    [q[0], q[1]] = [xe(t, q, 1), xe(t, q, 0)];
+    t.at(2, {});
+    q.push(3);
+    t.at(3, {});
+    expect(t.store.get(NEXT)).toEqual({ $item: "q:0" });
+    expect(t.store.locate("q:0")).toEqual({ s: "q", k: 1 });
+    t.exit(0);
+    t.finish();
+    expect(nextOps(t).flat()).toEqual([{ o: "set", at: NEXT, v: { $item: "q:0" } }]);
+  });
+
+  it("a role stays with its item while a local holds it, and lets go when the local does", () => {
+    const t = new Tracer(defs);
+    const q = t.seq("q", [1, 2]);
+    t.begin();
+    t.enter(0, {});
+    t.anno([{ name: "next", kind: "role", get: () => t.slot(q, 0) }]);
+    t.at(1, {});
+    let top = t.bind("top", xe(t, q, 0)) as number;
+    t.at(2, { top });
+    q[0] = xe(t, q, 1);
+    t.at(3, { top });
+    expect(t.store.heldBy({ s: "frame0", k: "top" })?.id).toBe("q:0");
+    expect(t.store.get(NEXT)).toEqual({ $item: "q:0" });
+    top = t.bind("top", t.xn(9)) as number;
+    t.at(4, { top });
+    expect(t.store.get(NEXT)).toEqual({ $item: "q:1" });
+    t.exit(0);
+    t.finish();
+    expect(nextOps(t).map((o) => o.length)).toEqual([1, 0, 0, 1, 0, 0]);
+  });
 });
 
 describe("tracer: a seq that grows and shrinks", () => {
