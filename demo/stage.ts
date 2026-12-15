@@ -1,19 +1,23 @@
 import type { Val } from "../src/contract";
+import type { GraphView, VState } from "./graph-scene";
 import type { Row, Scene, Tree } from "./scene";
 
 // the svg stage. items, nodes and edges are keyed by id and kept across draws so moves animate:
-// bars by css transform transitions, the tree by a small tween so edges stay pinned to their nodes
+// bars by css transform transitions, the tree by a small tween so edges stay pinned to their nodes.
+// a graph sits at its data's own positions and does not move
 
 const NS = "http://www.w3.org/2000/svg";
 const W = 680;
-const HB = 140; // tallest bar
 const REG = 40; // room above a row for region brackets
-const PITCH = HB + REG + 76; // one row line to the next
 const NODE = 30;
 const ROW_H = 64;
+const GH = 300; // the graph's box
+const GPAD = 48;
+const VERT = 30;
 
 type Pt = { x: number; y: number };
-type Opts = { vmin: number; vmax: number; lifts: boolean };
+// bar: the tallest bar, 140 unless a scene wants a shorter row. size: the record field that sets a record's bar
+type Opts = { vmin: number; vmax: number; lifts: boolean; bar?: number; size?: string };
 
 function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}, parent?: Element): SVGElementTagNameMap[K] {
   const e = document.createElementNS(NS, tag);
@@ -34,6 +38,8 @@ const ease = (t: number): number => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2
 export class Stage {
   dur = 300;
   private deco: SVGGElement;
+  private gedgeLayer: SVGGElement;
+  private gvertLayer: SVGGElement;
   private itemLayer: SVGGElement;
   private edgeLayer: SVGGElement;
   private nodeLayer: SVGGElement;
@@ -42,9 +48,14 @@ export class Stage {
   private nodes = new Map<string, SVGGElement>();
   private edges = new Map<string, SVGPathElement>();
   private pos = new Map<string, Pt>();
+  private gverts = new Map<string, SVGGElement>();
+  private gedges = new Map<string, SVGPathElement>();
   private frame = 0;
 
   constructor(private svg: SVGSVGElement) {
+    // the graph under everything, its vertices over its edge ends
+    this.gedgeLayer = el("g", {}, svg);
+    this.gvertLayer = el("g", {}, svg);
     this.deco = el("g", {}, svg);
     this.edgeLayer = el("g", {}, svg);
     this.itemLayer = el("g", {}, svg);
@@ -54,28 +65,126 @@ export class Stage {
   // forget every keyed element: a new session's ids mean nothing to the old ones
   reset(): void {
     cancelAnimationFrame(this.frame);
-    for (const g of [this.deco, this.itemLayer, this.edgeLayer, this.nodeLayer]) g.replaceChildren();
+    for (const g of [this.deco, this.gedgeLayer, this.gvertLayer, this.itemLayer, this.edgeLayer, this.nodeLayer]) g.replaceChildren();
     this.items.clear();
     this.lastX.clear();
     this.nodes.clear();
     this.edges.clear();
     this.pos.clear();
+    this.gverts.clear();
+    this.gedges.clear();
   }
 
   draw(sc: Scene, opts: Opts): void {
     this.deco.replaceChildren();
-    let h = this.drawRows(sc, opts);
+    let h = sc.graph ? this.drawGraph(sc.graph) : this.clearGraph();
+    h = this.drawRows(sc, opts, h);
     if (sc.tree) h = this.drawTree(sc.tree, h);
     this.svg.setAttribute("viewBox", `0 0 ${W} ${Math.max(h, 200)}`);
   }
 
+  // ---- graph
+
+  private clearGraph(): number {
+    for (const m of [this.gverts, this.gedges]) {
+      for (const e of m.values()) e.remove();
+      m.clear();
+    }
+    return 0;
+  }
+
+  // one scale for both axes, so a map keeps its shape
+  private drawGraph(g: GraphView): number {
+    const xs = g.vertices.map((v) => v.x);
+    const ys = g.vertices.map((v) => v.y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const k = Math.min((W - 2 * GPAD) / (x1 - x0 || 1), (GH - 2 * GPAD) / (y1 - y0 || 1));
+    const ox = (W - (x1 - x0) * k) / 2;
+    const oy = (GH - (y1 - y0) * k) / 2;
+    const at = new Map<string, Pt>(g.vertices.map((v) => [v.id, { x: ox + (v.x - x0) * k, y: oy + (v.y - y0) * k }]));
+
+    const keepE = new Set<string>();
+    for (const e of g.edges) {
+      const a = at.get(e.from);
+      const b = at.get(e.to);
+      if (!a || !b) continue;
+      keepE.add(e.id);
+      let p = this.gedges.get(e.id);
+      if (!p) {
+        p = el("path", {}, this.gedgeLayer);
+        this.gedges.set(e.id, p);
+      }
+      p.setAttribute("d", `M ${a.x} ${a.y} L ${b.x} ${b.y}`);
+      p.setAttribute("class", `gedge${e.tree ? " tree" : ""}${e.read ? " read" : ""}`);
+      // the length, a little off the middle along the edge's normal
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const nx = -(b.y - a.y) / len;
+      const ny = (b.x - a.x) / len;
+      text(this.deco, (a.x + b.x) / 2 + nx * 11, (a.y + b.y) / 2 + ny * 11 + 4, e.label, `glen${e.read ? " live" : e.tree ? "" : " dimtext"}`);
+    }
+    for (const [id, p] of this.gedges) {
+      if (keepE.has(id)) continue;
+      p.remove();
+      this.gedges.delete(id);
+    }
+
+    const keepV = new Set<string>();
+    for (const v of g.vertices) {
+      const p = at.get(v.id) as Pt;
+      keepV.add(v.id);
+      let n = this.gverts.get(v.id);
+      if (!n) {
+        n = this.vertexGlyph(VERT, this.gvertLayer);
+        el("text", { class: "key", "text-anchor": "middle", y: 5 }, n);
+        el("text", { class: "dist", "text-anchor": "start", x: VERT / 2 + 5, y: VERT / 2 }, n);
+        el("text", { class: "tags lbl", "text-anchor": "middle", y: -VERT / 2 - 6 }, n);
+        this.gverts.set(v.id, n);
+      }
+      const [, , key, dist, tags] = Array.from(n.children) as SVGTextElement[];
+      key.textContent = v.id;
+      dist.textContent = v.dist === "" ? "∞" : v.dist;
+      tags.textContent = v.tags.map((t) => t.name).join(" · ");
+      tags.classList.toggle("live", v.tags.some((t) => t.live));
+      n.setAttribute("class", `vertex ${v.state}${v.read ? " read" : ""}${v.written ? " written" : ""}`);
+      n.setAttribute("transform", `translate(${p.x} ${p.y})`);
+    }
+    for (const [id, n] of this.gverts) {
+      if (keepV.has(id)) continue;
+      n.remove();
+      this.gverts.delete(id);
+    }
+
+    // the legend: each word beside a small vertex in that state
+    let lx = GPAD;
+    for (const st of ["unseen", "frontier", "settled"] as VState[]) {
+      const sw = this.vertexGlyph(12, this.deco);
+      sw.setAttribute("class", `vertex ${st}`);
+      sw.setAttribute("transform", `translate(${lx + 6} ${GH - 10})`);
+      text(this.deco, lx + 18, GH - 6, st, "lbl dimtext", "start");
+      lx += 110;
+    }
+    return GH;
+  }
+
+  // a frame and an inner frame: the states differ by which of the two show and how they're filled
+  private vertexGlyph(size: number, parent: Element): SVGGElement {
+    const n = el("g", {}, parent);
+    el("rect", { class: "outer", x: -size / 2, y: -size / 2, width: size, height: size }, n);
+    const d = size > 20 ? 3 : 2;
+    el("rect", { class: "inner", x: -size / 2 + d, y: -size / 2 + d, width: size - 2 * d, height: size - 2 * d }, n);
+    return n;
+  }
+
   // ---- seqs
 
-  private drawRows(sc: Scene, opts: Opts): number {
+  // top: where the rows start, under a graph if there is one
+  private drawRows(sc: Scene, opts: Opts, top = 0): number {
+    const HB = opts.bar ?? 140;
+    const PITCH = HB + REG + 76; // one row line to the next
     const keep = new Set<string>();
     if (!sc.rows.length) {
       this.prune(this.items, keep);
-      return 0;
+      return top;
     }
     const roots = sc.rows.filter((r) => !r.parent);
     const lineOf = (r: Row): number => (r.parent ? roots.length + r.depth - 1 : roots.indexOf(r));
@@ -84,7 +193,7 @@ export class Stage {
     const slotW = clamp((W - 80) / cols, 14, 64);
     const x0 = (W - cols * slotW) / 2;
     const lift = opts.lifts ? HB + 44 : 0;
-    const base0 = 16 + REG + lift + HB;
+    const base0 = top + 16 + REG + lift + HB;
     const baseOf = (line: number): number => base0 + line * PITCH;
 
     // a row starts at its parent's x plus its origin slot
@@ -97,10 +206,16 @@ export class Stage {
       xs.set(r.s, x);
       return x;
     };
+    const sizeOf = (v: Val): number | null => {
+      if (typeof v === "number") return v;
+      const f = opts.size && typeof v === "object" && v !== null && "$rec" in v ? v.$rec[opts.size] : undefined;
+      return typeof f === "number" ? f : null;
+    };
     const height = (v: Val): number => {
-      if (typeof v !== "number") return HB / 2;
+      const n = sizeOf(v);
+      if (n === null) return HB / 2;
       const span = opts.vmax - opts.vmin || 1;
-      return 8 + ((v - opts.vmin) / span) * (HB - 8);
+      return 8 + ((n - opts.vmin) / span) * (HB - 8);
     };
     const bw = Math.max(6, slotW - Math.min(10, slotW * 0.25));
 

@@ -27,6 +27,7 @@
           <option value="insertion">insertion sort</option>
           <option value="mergesort">merge sort</option>
           <option value="avl">avl insert</option>
+          <option value="dijkstra">dijkstra</option>
         </select>
       </label>
       <div id="seq-controls" class="controls">
@@ -46,6 +47,13 @@
         <button id="insert" type="button" class="primary">insert</button>
         <button id="insert-random" type="button">random</button>
         <button id="clear" type="button">clear</button>
+      </div>
+      <div id="graph-controls" class="controls" hidden>
+        <label class="field">
+          <span class="label">from</span>
+          <select id="source"></select>
+        </label>
+        <button id="run-graph" type="button" class="primary">run</button>
       </div>
     </header>
 

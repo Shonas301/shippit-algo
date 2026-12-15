@@ -211,8 +211,13 @@ input[type="range"] {
 }
 
 @media (max-width: 900px) {
+  /* minmax(0, …): a long code line scrolls in its panel instead of widening the page */
   .grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .controls {
+    flex-wrap: wrap;
   }
 }
 
@@ -520,6 +525,103 @@ input[type="range"] {
 
 #stage .node text.tags {
   fill: var(--jade);
+}
+
+/* graph: unseen is a dim dashed frame, frontier a gold double frame, settled filled. read in greyscale too */
+
+#stage .gedge {
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: var(--line);
+}
+
+#stage .gedge.tree {
+  stroke: var(--gold);
+  stroke-width: 3px;
+}
+
+#stage .gedge.read {
+  stroke: var(--jade);
+}
+
+/* opaque, so an edge ends at the vertex's frame */
+#stage .vertex rect.outer {
+  fill: var(--canvas);
+  stroke: var(--gold);
+  stroke-width: var(--line);
+}
+
+#stage .vertex rect.inner {
+  fill: none;
+  stroke: none;
+  stroke-width: 1px;
+}
+
+#stage .vertex.unseen rect.outer {
+  stroke: var(--dim);
+  stroke-dasharray: 3 2;
+}
+
+#stage .vertex.unseen text.key,
+#stage .vertex.unseen text.dist {
+  fill: var(--dim);
+}
+
+#stage .vertex.frontier rect.inner {
+  stroke: var(--gold);
+}
+
+#stage .vertex.settled rect.inner {
+  fill: var(--gold);
+}
+
+#stage .vertex.settled text.key {
+  fill: var(--canvas);
+}
+
+#stage .vertex.read rect.outer {
+  stroke-width: 2.5px;
+}
+
+#stage .vertex.written rect.outer {
+  stroke: var(--jade);
+}
+
+#stage .vertex.written.frontier rect.inner {
+  stroke: var(--jade);
+}
+
+#stage .vertex.written.settled rect.inner {
+  fill: var(--jade);
+}
+
+#stage .vertex.written text.dist {
+  fill: var(--jade);
+}
+
+#stage .vertex text.key {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+#stage .vertex text.tags {
+  font-size: 10px;
+}
+
+/* a halo, so a label stays legible where an edge runs under it */
+#stage .vertex text.dist,
+#stage .vertex text.tags,
+#stage .glen {
+  paint-order: stroke;
+  stroke: var(--canvas);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+#stage .vertex text.dist,
+#stage .glen {
+  font-family: var(--mono);
+  font-size: 11px;
 }
 
 @media (prefers-reduced-motion: reduce) {

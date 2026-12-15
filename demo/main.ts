@@ -1,16 +1,20 @@
 import { builds } from "virtual:builds";
-import type { Trace } from "../src/contract";
+import type { Trace, Val } from "../src/contract";
 import { Player } from "../src/player";
 import { Session } from "../src/runtime";
+import type { Lens } from "./graph-scene";
+import { TEACHING } from "./graphs";
 import { bookkeeping, caption, codeMarks, nextStop, prevStop, scene, stops } from "./scene";
 import { Stage } from "./stage";
 
-type Algo = { file: string; kind: "seq" | "tree" };
+// lens: how the scene reads a graph and the structures beside it. bar: the tallest bar, if not 140
+type Algo = { file: string; kind: "seq" | "tree" | "graph"; lens?: Lens; bar?: number };
 const ALGOS: Record<string, Algo> = {
   quicksort: { file: "quicksort", kind: "seq" },
   insertion: { file: "insertion", kind: "seq" },
   mergesort: { file: "mergesort", kind: "seq" },
   avl: { file: "avl", kind: "tree" },
+  dijkstra: { file: "dijkstra", kind: "graph", lens: { graph: "g", dist: "dist", prev: "prev", settled: "settled", size: "d" }, bar: 72 },
 };
 const MAX_VALUES = 32;
 
@@ -32,6 +36,9 @@ const ui = {
   insert: $<HTMLButtonElement>("insert"),
   insertRandom: $<HTMLButtonElement>("insert-random"),
   clear: $<HTMLButtonElement>("clear"),
+  graphControls: $("graph-controls"),
+  source: $<HTMLSelectElement>("source"),
+  runGraph: $<HTMLButtonElement>("run-graph"),
   status: $("status"),
   svg: document.getElementById("stage") as unknown as SVGSVGElement,
   fname: $("fname"),
@@ -127,9 +134,17 @@ function load(trace: Trace): void {
   state.stops = stops(trace, state.every);
   const skip = bookkeeping(trace);
   state.lifts = trace.steps.some((s) => s.ops.some((o) => o.o === "move" && skip.has(o.to.s)));
-  const nums = Object.values(trace.init).flatMap((st) =>
-    st.shape === "seq" ? st.items.flatMap((i) => (typeof i.v === "number" ? [i.v] : [])) : [],
-  );
+  // bar sizes: a number, or a record's size field. items pushed later count too
+  const size = ALGOS[state.algo].lens?.size;
+  const sizeOf = (v: Val): number[] => {
+    if (typeof v === "number") return [v];
+    const f = size && typeof v === "object" && v !== null && "$rec" in v ? v.$rec[size] : undefined;
+    return typeof f === "number" ? [f] : [];
+  };
+  const nums = [
+    ...Object.values(trace.init).flatMap((st) => (st.shape === "seq" ? st.items.flatMap((i) => sizeOf(i.v)) : [])),
+    ...trace.steps.flatMap((s) => s.ops.flatMap((o) => (o.o === "ins" ? sizeOf(o.item.v) : []))),
+  ];
   state.vmin = Math.min(0, ...nums);
   state.vmax = Math.max(1, ...nums);
   ui.scrub.max = String(trace.steps.length);
@@ -191,13 +206,29 @@ function insertKey(k: number): void {
   start();
 }
 
+// a fresh session per run: the structures the code makes are named after its locals, and a second run would make dist#2
+function runGraph(play: boolean): void {
+  pause();
+  const { build, run } = buildOf(state.algo);
+  const session = new Session(build, run);
+  state.session = session;
+  stage.reset();
+  const source = ui.source.value;
+  const trace = session.run("dijkstra", [session.graph("g", TEACHING), source]);
+  load(trace);
+  say(`dijkstra from ${source}: ${trace.steps.length} steps`);
+  if (play) start();
+}
+
 function pick(algo: string): void {
   if (!ALGOS[algo]) throw new Error(`unknown algorithm ${algo}`);
   state.algo = algo;
-  const tree = ALGOS[algo].kind === "tree";
-  ui.seqControls.hidden = tree;
-  ui.treeControls.hidden = !tree;
-  if (tree) newTree();
+  const kind = ALGOS[algo].kind;
+  ui.seqControls.hidden = kind !== "seq";
+  ui.treeControls.hidden = kind !== "tree";
+  ui.graphControls.hidden = kind !== "graph";
+  if (kind === "tree") newTree();
+  else if (kind === "graph") runGraph(false);
   else runSort(false);
 }
 
@@ -331,8 +362,9 @@ function render(): void {
   if (!player || !trace) return;
   syncDur();
   const step = player.pos > 0 ? trace.steps[player.pos - 1] : null;
-  const sc = scene(player.store.structs, trace, step);
-  stage.draw(sc, { vmin: state.vmin, vmax: state.vmax, lifts: state.lifts });
+  const algo = ALGOS[state.algo];
+  const sc = scene(player.store.structs, trace, step, algo.lens);
+  stage.draw(sc, { vmin: state.vmin, vmax: state.vmax, lifts: state.lifts, bar: algo.bar, size: algo.lens?.size });
 
   const text = trace.source.files[0]?.text ?? "";
   ui.fname.textContent = `${trace.source.files[0]?.name ?? ""}.ts`;
@@ -390,6 +422,9 @@ ui.insertRandom.addEventListener("click", guard(() => {
   insertKey(k);
 }));
 ui.clear.addEventListener("click", guard(newTree));
+for (const id of Object.keys(TEACHING.vertices)) ui.source.add(new Option(id, id));
+ui.runGraph.addEventListener("click", guard(() => runGraph(true)));
+ui.source.addEventListener("change", guard(() => runGraph(false)));
 
 ui.first.addEventListener("click", guard(() => (pause(), seek(0))));
 ui.back.addEventListener("click", guard(() => (pause(), backward())));
