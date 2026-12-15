@@ -8,7 +8,6 @@ type Ctx = { fname: string; n: number; scope: string[][] };
 type Anno = Extract<Directive, { kind: "role" | "region" }>;
 
 const UNSUPPORTED = [
-  ts.SyntaxKind.ForOfStatement,
   ts.SyntaxKind.ForInStatement,
   ts.SyntaxKind.SwitchStatement,
   ts.SyntaxKind.LabeledStatement,
@@ -83,7 +82,7 @@ export function transform(name: string, source: string, opts: { directives?: boo
     return got;
   };
 
-  const localsOf = (ctx: Ctx): string => `{ ${[...new Set(ctx.scope.flat())].join(", ")} }`;
+  const localsOf = (ctx: Ctx, without?: string): string => `{ ${[...new Set(ctx.scope.flat())].filter((n) => n !== without).join(", ")} }`;
 
   const declared = (list: ts.VariableDeclarationList): string[] =>
     list.declarations.flatMap((d) => (ts.isIdentifier(d.name) ? [d.name.text] : []));
@@ -175,6 +174,21 @@ export function transform(name: string, source: string, opts: { directives?: boo
     }
   };
 
+  // a map, a set or an empty array bound at its declaration is a structure the tracer follows, named after the local.
+  // an array with elements is data and stays plain
+  const isMade = (e: ts.Expression): boolean =>
+    (ts.isArrayLiteralExpression(e) && e.elements.length === 0) ||
+    (ts.isNewExpression(e) && ts.isIdentifier(e.expression) && (e.expression.text === "Map" || e.expression.text === "Set"));
+
+  // pushed after bindDecls, so $.make sits inside $.bind and the shadow holds the tracked proxy
+  const makeDecls = (list: ts.VariableDeclarationList): void => {
+    for (const d of list.declarations) {
+      if (!ts.isIdentifier(d.name) || !d.initializer || !isMade(d.initializer)) continue;
+      edits.push({ pos: d.initializer.getStart(sf), text: `$.make(${JSON.stringify(d.name.text)}, ` });
+      edits.push({ pos: d.initializer.end, text: ")" });
+    }
+  };
+
   // marks pure transfers so the tracer can carry item identity through them. same with directives on or off
   const markTransfers = (stmt: ts.Statement, ctx: Ctx): void => {
     if (ts.isVariableStatement(stmt)) return bindDecls(stmt.declarationList, ctx);
@@ -255,6 +269,28 @@ export function transform(name: string, source: string, opts: { directives?: boo
       visitStatement(stmt.statement, ctx, false);
       return;
     }
+    if (ts.isForOfStatement(stmt)) {
+      const init = stmt.initializer;
+      const decl = ts.isVariableDeclarationList(init) && init.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let) ? init : undefined;
+      const one = decl?.declarations.length === 1 ? decl.declarations[0] : undefined;
+      if (stmt.awaitModifier || !one || !ts.isIdentifier(one.name)) {
+        throw new Error(`transform: for-of on line ${line + 1} needs one declared name, as in "for (const x of xs)"`);
+      }
+      const name = one.name.text;
+      const expr = stmt.expression;
+      // a test step per pull. the locals are a thunk read at each pull; the loop name is unbound where it is made,
+      // and an outer local it shadows is unreachable there, so neither is in it
+      const id = addRange(init.getStart(sf), expr.end, `${ctx.fname}:${ctx.n++}`);
+      const step = take(line, ["step"]).find((d): d is Extract<Directive, { kind: "step" }> => d.kind === "step");
+      edits.push({ pos: expr.getStart(sf), text: `$.each(${id}, () => (${localsOf(ctx, name)}), ${JSON.stringify(name)}, ` });
+      rewriteNews(expr);
+      // the caption takes the loop name as its argument
+      edits.push({ pos: expr.end, text: on && step ? `, (${name}) => ${template(step.text)})` : ")" });
+      ctx.scope.push([name]);
+      visitStatement(stmt.statement, ctx, false);
+      ctx.scope.pop();
+      return;
+    }
     if (ts.isForStatement(stmt)) {
       const names: string[] = [];
       let pre = "";
@@ -286,6 +322,7 @@ export function transform(name: string, source: string, opts: { directives?: boo
     const marker = at(ctx, start, stmt.end, line, true) + "; ";
     edits.push({ pos: start, text: inBlock ? marker : "{ " + marker });
     markTransfers(stmt, ctx);
+    if (ts.isVariableStatement(stmt)) makeDecls(stmt.declarationList);
     rewriteNews(stmt);
     if (!inBlock) edits.push({ pos: stmt.end, text: " }" });
     if (ts.isVariableStatement(stmt)) ctx.scope[ctx.scope.length - 1].push(...declared(stmt.declarationList));
