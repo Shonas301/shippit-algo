@@ -1,4 +1,5 @@
 import type { Loc, Op, Snapshot, SpanInst, Step, Struct, StructId, Trace, Val } from "../src/contract";
+import { graphView, type GraphView, type Lens } from "./graph-scene";
 
 // pure: a store snapshot plus the current step, as something drawable. no dom here
 
@@ -25,7 +26,15 @@ export type Edge = { key: string; from: string; to: string; side: string; writte
 export type Tree = { s: StructId; nodes: TreeNode[]; edges: Edge[]; roots: { name: string; to: string }[]; width: number; depth: number; split: number };
 export type Local = { name: string; text: string; held: boolean };
 export type Frame = { id: number; frame: StructId; name: string; locals: Local[]; current: boolean };
-export type Scene = { rows: Row[]; held: Held[]; roles: Role[]; regions: Region[]; tree: Tree | null; stack: Frame[] };
+export type Scene = {
+  rows: Row[];
+  held: Held[];
+  roles: Role[];
+  regions: Region[];
+  tree: Tree | null;
+  graph: GraphView | null;
+  stack: Frame[];
+};
 
 type Ref = { $ref: Loc };
 type Span = { $range: { s: StructId; from: number; to: number } };
@@ -33,6 +42,7 @@ type Span = { $range: { s: StructId; from: number; to: number } };
 const isRef = (v: Val | undefined): v is Ref => typeof v === "object" && v !== null && "$ref" in v;
 const isRange = (v: Val | undefined): v is Span => typeof v === "object" && v !== null && "$range" in v;
 const isItem = (v: Val | undefined): v is { $item: string } => typeof v === "object" && v !== null && "$item" in v;
+const isRec = (v: Val | undefined): v is { $rec: Record<string, Val> } => typeof v === "object" && v !== null && "$rec" in v;
 const num = (id: string): number => Number(id.replace(/\D+/g, "")) || 0;
 
 export function valText(v: Val | undefined): string {
@@ -46,7 +56,9 @@ export function valText(v: Val | undefined): string {
   }
   if ("$range" in v) return `${v.$range.s}[${v.$range.from}..${v.$range.to})`;
   if ("$item" in v) return `item ${v.$item}`;
-  return "$opaque" in v ? `‹${v.$opaque}›` : "‹record›";
+  // fields in order: a queue entry { v, d } reads "B 4". a record inside one is bracketed
+  if (isRec(v)) return Object.values(v.$rec).map((f) => (isRec(f) ? `(${valText(f)})` : valText(f))).join(" ");
+  return `‹${v.$opaque}›`;
 }
 
 // ---- which structures are bookkeeping, and which steps change what the stage shows
@@ -130,7 +142,7 @@ export function caption(trace: Trace, step: Step | null): { text: string; result
 
 const locKey = (l: Loc): string => `${l.s}|${l.k ?? ""}`;
 
-export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
+export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Lens): Scene {
   const reads = new Set((step?.reads ?? []).map(locKey));
   const writes = new Set([...(step?.writes ?? []), ...(step?.ops ?? []).flatMap(opLocs)].map(locKey));
   const fieldWrites = new Set((step?.writes ?? []).map((l) => `${l.s}|${l.k ?? ""}|${l.f ?? ""}`));
@@ -220,7 +232,13 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
         const at = where(v.$item);
         if (at) roles.set(name, { name, id: v.$item, ...at, live: isTop });
         else roles.delete(name);
-      } else if (isRange(v)) regions.set(name, { name, ...v.$range, live: isTop });
+      } else if (isRange(v)) {
+        // clamped to its seq: a heap's children can name slots past the end
+        const st = snap[v.$range.s];
+        const len = st?.shape === "seq" ? st.items.length : Infinity;
+        const clamp = (n: number): number => Math.max(0, Math.min(n, len));
+        regions.set(name, { name, s: v.$range.s, from: clamp(v.$range.from), to: clamp(v.$range.to), live: isTop });
+      }
     }
   }
 
@@ -254,7 +272,8 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null): Scene {
     };
   });
 
-  return { rows, held, roles: [...roles.values()], regions: [...regions.values()], tree, stack };
+  const graph = lens ? graphView(snap, live, step, lens) : null;
+  return { rows, held, roles: [...roles.values()], regions: [...regions.values()], tree, graph, stack };
 }
 
 type TreeCtx = {
