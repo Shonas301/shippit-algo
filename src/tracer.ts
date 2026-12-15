@@ -52,6 +52,7 @@ export class Tracer {
   private born = new Map<StructId, number>(); // per seq: ids handed out, so a pop never frees one
   private keyeds = new Map<StructId, Keyed>();
   private graphs = new Map<StructId, GraphStruct>();
+  private path = new Set<object>(); // the records encode is inside of
 
   constructor(
     private defs: SpanDef[],
@@ -337,7 +338,7 @@ export class Tracer {
       const loc = this.locs.get(v);
       if (loc) return { $ref: loc };
       const proto = Object.getPrototypeOf(v);
-      if (proto === Object.prototype || proto === null) return { $rec: this.fields(v as Record<string, unknown>) };
+      if (proto === Object.prototype || proto === null) return this.rec(v as Record<string, unknown>);
     }
     return { $opaque: typeof v };
   }
@@ -364,6 +365,17 @@ export class Tracer {
     const loc = this.locs.get(o);
     if (!loc) throw new Error("tracer: an annotation names a value that is not tracked");
     return loc;
+  }
+
+  // only a record already on the way down is opaque. one reached twice is encoded twice
+  private rec(v: Record<string, unknown>): Val {
+    if (this.path.has(v)) return { $opaque: "object" };
+    this.path.add(v);
+    try {
+      return { $rec: this.fields(v) };
+    } finally {
+      this.path.delete(v);
+    }
   }
 
   private fields(t: Record<string, unknown>): Record<string, Val> {

@@ -632,6 +632,29 @@ describe("tracer: a seq that grows and shrinks", () => {
     expect(t.encode(new Date(0))).toEqual({ $opaque: "object" });
   });
 
+  it("a record on a cycle: the way back is opaque, and the outer record stays a record", () => {
+    const t = new Tracer(defs);
+    const n: Record<string, unknown> = { d: 1 };
+    n.parent = n;
+    expect(t.encode(n)).toEqual({ $rec: { d: 1, parent: { $opaque: "object" } } });
+    const a: Record<string, unknown> = { d: 1 };
+    a.b = { up: a, d: 2 };
+    expect(t.encode(a)).toEqual({ $rec: { d: 1, b: { $rec: { up: { $opaque: "object" }, d: 2 } } } });
+  });
+
+  it("a record reached twice without a cycle is encoded in full both times", () => {
+    const t = new Tracer(defs);
+    const leaf = { d: 3 };
+    const full = { $rec: { d: 3 } };
+    expect(t.encode({ x: leaf, y: leaf, z: { x: leaf } })).toEqual({ $rec: { x: full, y: full, z: { $rec: { x: full } } } });
+    // a field that throws does not leave the record on the path
+    let bad = true;
+    const r = { get d() { if (bad) throw new Error("getter"); return 1; } };
+    expect(() => t.encode(r)).toThrow("getter");
+    bad = false;
+    expect(t.encode(r)).toEqual({ $rec: { d: 1 } });
+  });
+
   it("make turns an empty array into a seq named after its local, and a taken name gets a number", () => {
     const t = new Tracer(defs);
     t.begin();

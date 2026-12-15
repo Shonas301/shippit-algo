@@ -98,3 +98,30 @@ export function g(): number {
     expect(p.store.snapshot()).toEqual(trace.init);
   });
 });
+
+describe("session: a local that holds a record on a cycle", () => {
+  const src = `/** @action */
+export function f(): number {
+  const n: any = { d: 1, parent: null }
+  n.parent = n
+  const d = n.d
+  return d
+}
+`;
+
+  it("runs, and steps to the end and back", () => {
+    const s = new Session(transform("f", src));
+    const trace = s.run("f", []);
+    expect(s.returned).toBe(1);
+    expect(trace.steps.flatMap((st) => st.ops)).toContainEqual({
+      o: "set",
+      at: { s: "frame0", k: "n" },
+      v: { $rec: { d: 1, parent: { $opaque: "object" } } },
+      was: { $rec: { d: 1, parent: null } },
+    });
+    const p = new Player(trace);
+    while (p.next());
+    while (p.prev());
+    expect(p.store.snapshot()).toEqual(trace.init);
+  });
+});

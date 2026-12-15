@@ -31,6 +31,8 @@ dijkstra runs on an 8-vertex teaching graph (`algos/dijkstra.ts`, `demo/graphs.t
 
 limits it leaves: a write past the end of a seq by index, `shift`, `unshift` and `splice` still throw; `const x = h.pop()` carries no identity; a Map or Set method the tracer doesn't follow throws; a role can't name a block-scoped local, which is why the per-vertex loop is its own function.
 
+a record that leads back to itself is cut there: the way back reads `{ $opaque: "object" }`. a record changed in place inside a tracked seq is still not traced: after `h[0].d = 3` the mirror keeps the old `d`.
+
 how identity works (spike 2): the transform marks pure transfers (an element read, a local, a ternary or destructuring pair of those). a seq write that carries an item moves it there, and the slot it left keeps an echo of its value. a computed write keeps the slot's item. `slice` moves the items into a new seq owned by the slicing frame.
 
 limits: values passed through a return or a call argument carry no identity; a destructuring with a local target is not marked; a call inside a destructuring source can drop its tokens; a slice that outlives its frame throws.
