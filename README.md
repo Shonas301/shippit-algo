@@ -2,7 +2,7 @@
 
 algorithm visualizer for shippit.live. spikes 1 to 3: the build transform, the tracer, and a first demo page.
 
-one typescript source produces a trace (an initial snapshot plus steps of reversible ops). `pnpm demo` serves the demo on :8788 (quicksort, insertion sort, merge sort, avl insert): structure on the left, the code that ran on the right, step either way.
+one typescript source produces a trace (an initial snapshot plus steps of reversible ops). `pnpm demo` serves the demo on :8788 (quicksort, insertion sort, merge sort, avl insert, dijkstra): structure on the left, the code that ran on the right, step either way.
 
 - `pnpm test` runs the unit tests (store, directives, transform, tracer), the worked-example claims for quicksort, avl and item identity, and the conformance tests over 23 cases: 8 quicksort inputs, 4 insertion sort, 5 merge sort, 4 avl rotations, a 30-key avl session and a folded three-statement swap
   - seven conformance tests per case; 7a (item ids at the end match the untransformed source run on boxed values) runs with directives on and off on the 18 seq cases. 197 of 197 pass
@@ -18,6 +18,18 @@ a role (`// @role pivot = a[hi]`) names the item that was in the slot when the s
 a held item carries `from`, the seq slot it was lifted out of, and hovers over that slot. a put-down `move` carries `lifted` so its undo can hold the item again; the item that lands back in a slot drops `from`. a slice's seq, and the `new` op that makes it, carry `from` too: the source seq and the start index.
 
 avl insert is captioned: each compare and descend, the empty spot, height updates, the balance checks, and each pointer change of a rotation. on an `if (c) stmt` one-liner a caption goes to the test, so the step that places the new node and a caller's relink after a call return stay uncaptioned.
+
+dijkstra runs on an 8-vertex teaching graph (`algos/dijkstra.ts`, `demo/graphs.ts`). what it added:
+
+- two store shapes. `keyed` is a map or a set (a member maps to `true`); removing a key is a `set` op with no `v`, so there are still nine ops. `graph` is data the scene hands the session before an action (`session.graph(name, data)`); the algorithm only reads it through `g.out(u)`, and each arc pulled is a read of that edge
+- a plain object is a value, `{ $rec: fields }`, so a queue entry `{ v, d }` is a seq item with its own id
+- `for (const x of xs)` is instrumented: one test step per pull, true with the element and false at the end
+- an empty `[]`, a `new Map` or a `new Set` bound at its declaration is tracked under the local's name and kept for the rest of the session. a second run in one session makes `dist#2`, so the demo starts a session per run
+- `push` is an `ins` with an id that is never reused; `pop` is a `del`. the textbook heap pop (`top = h[0]; h[0] = h[last]; h.pop()`) lifts the nearest entry into `top`, moves the last entry up and drops the slot it left
+- settled, frontier and tentative distance are a lens in the scene (`demo/graph-scene.ts`), not directives. frontier: has a distance, not settled
+- 11 more cases, 34 in all: 8 dijkstra runs and 3 heap sessions. 316 conformance tests. `test/golden.json` holds a hash of the build and traces of every case, so a change to an existing trace fails
+
+limits it leaves: a write past the end of a seq by index, `shift`, `unshift` and `splice` still throw; `const x = h.pop()` carries no identity; a Map or Set method the tracer doesn't follow throws; a role can't name a block-scoped local, which is why the per-vertex loop is its own function.
 
 how identity works (spike 2): the transform marks pure transfers (an element read, a local, a ternary or destructuring pair of those). a seq write that carries an item moves it there, and the slot it left keeps an echo of its value. a computed write keeps the slot's item. `slice` moves the items into a new seq owned by the slicing frame.
 
