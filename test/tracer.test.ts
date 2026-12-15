@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import type { Op, SpanDef, Trace } from "../src/contract";
+import { graphStruct, type GraphData } from "../src/graph";
 import { Player } from "../src/player";
 import { Session } from "../src/session";
+import { project } from "../src/store";
 import { Tracer } from "../src/tracer";
 import { transform } from "../src/transform";
 import { INSERTION, MERGE, QUICKSORT } from "./cases";
@@ -653,5 +655,387 @@ describe("tracer: a seq that grows and shrinks", () => {
   it("make outside a step is loud", () => {
     const t = new Tracer(defs);
     expect(() => t.make("q", [])).toThrow(/q was made outside a step/);
+  });
+});
+
+const TINY: GraphData = {
+  vertices: { A: { x: 0, y: 0 }, B: { x: 1, y: 0 }, C: { x: 0, y: 1 } },
+  edges: [
+    { from: "A", to: "B", w: 4 },
+    { from: "A", to: "C", w: 2 },
+  ],
+};
+
+describe("tracer: keyed", () => {
+  it("a map: set, overwrite, read, remove", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    const m = t.make("m", new Map<string, number>()) as Map<string, number>;
+    m.set("a", 1).set("a", 2).set("b", 5);
+    m.set("b", 5);
+    t.at(2, {});
+    expect(m.get("a")).toBe(2);
+    expect(m.has("z")).toBe(false);
+    t.at(3, {});
+    expect(m.delete("b")).toBe(true);
+    expect(m.delete("b")).toBe(false);
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([
+      { o: "new", s: "m", shape: "keyed" },
+      { o: "set", at: { s: "m", k: "a" }, v: 1 },
+      { o: "set", at: { s: "m", k: "a" }, v: 2, was: 1 },
+      { o: "set", at: { s: "m", k: "b" }, v: 5 },
+    ]);
+    expect(t.steps[1].writes).toEqual([{ s: "m", k: "a" }, { s: "m", k: "b" }]);
+    expect(t.steps[2].reads).toEqual([{ s: "m", k: "a" }, { s: "m", k: "z" }]);
+    expect(t.steps[2].ops).toEqual([]);
+    expect(t.steps[3].ops).toEqual([{ o: "set", at: { s: "m", k: "b" }, was: 5 }]);
+    expect(t.real()).toEqual({ m: { a: 2 } });
+    expect(m.size).toBe(1);
+    expect([...m]).toEqual([["a", 2]]);
+    expect(t.encode(m)).toEqual({ $ref: { s: "m" } });
+  });
+
+  it("a set: a member maps to true, added once", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    const s = t.make("seen", new Set<string>()) as Set<string>;
+    s.add("A").add("A");
+    expect(s.has("A")).toBe(true);
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([
+      { o: "new", s: "seen", shape: "keyed" },
+      { o: "set", at: { s: "seen", k: "A" }, v: true },
+    ]);
+    expect(t.real()).toEqual({ seen: { A: true } });
+    expect([...s]).toEqual(["A"]);
+  });
+
+  it("starts with what the constructor was given, and throws on a key it can't address or on clear", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    const m = t.make("m", new Map<unknown, number>([["a", 1]])) as Map<unknown, number>;
+    expect(t.steps.length).toBe(1);
+    expect(() => m.set({}, 1)).toThrow(/string or number keys/);
+    expect(() => m.clear()).toThrow(/clear on keyed m/);
+    // neither reached the real map
+    expect(m.size).toBe(1);
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops.slice(0, 2)).toEqual([
+      { o: "new", s: "m", shape: "keyed" },
+      { o: "set", at: { s: "m", k: "a" }, v: 1 },
+    ]);
+  });
+
+  it("a bad key in the constructor throws before anything is made, and a taken name gets a number", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    expect(() => t.make("m", new Set([1, NaN]))).toThrow(/string or number keys/);
+    expect(t.store.structs.m).toBeUndefined();
+    t.make("m", new Set([1]));
+    t.make("m", new Map());
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].ops).toEqual([
+      { o: "new", s: "m", shape: "keyed" },
+      { o: "set", at: { s: "m", k: 1 }, v: true },
+      { o: "new", s: "m#2", shape: "keyed" },
+    ]);
+  });
+
+  it("iteration reads each key it yields; size, instanceof and a member it doesn't follow", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    const m = t.make("m", new Map([["a", 1], ["b", 2]])) as Map<string, number>;
+    t.at(2, {});
+    expect([...m.keys()]).toEqual(["a", "b"]);
+    t.at(3, {});
+    const seen: unknown[] = [];
+    m.forEach((v, k, self) => seen.push([k, v, self === m]));
+    expect(seen).toEqual([["a", 1, true], ["b", 2, true]]);
+    t.at(4, {});
+    expect([...m.values()]).toEqual([1, 2]);
+    expect(m.size).toBe(2);
+    expect(m instanceof Map).toBe(true);
+    expect(m.constructor).toBe(Map);
+    expect(() => (m as unknown as { getOrInsert: () => void }).getOrInsert()).toThrow();
+    t.exit(0);
+    t.finish();
+    const ab = [{ s: "m", k: "a" }, { s: "m", k: "b" }];
+    expect([t.steps[2].reads, t.steps[3].reads, t.steps[4].reads]).toEqual([ab, ab, ab]);
+  });
+});
+
+describe("tracer: graph", () => {
+  it("is in the store from the start, and each arc pulled is a read of its edge", () => {
+    const t = new Tracer(defs);
+    const g = t.graph("g", TINY);
+    expect(t.store.structs.g).toEqual(graphStruct(TINY));
+    expect(t.encode(g)).toEqual({ $ref: { s: "g" } });
+    t.begin();
+    t.enter(0, { g });
+    t.at(1, { g });
+    const it = g.out("A")[Symbol.iterator]();
+    expect(it.next().value).toEqual({ id: "A-B", to: "B", w: 4 });
+    t.at(2, { g });
+    expect(it.next().value).toEqual({ id: "A-C", to: "C", w: 2 });
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].reads).toEqual([{ s: "g", k: "A-B" }]);
+    expect(t.steps[2].reads).toEqual([{ s: "g", k: "A-C" }]);
+    expect(t.steps.flatMap((s) => s.ops).filter((o) => "at" in o && o.at.s === "g")).toEqual([]);
+    expect(t.real()).toEqual({ g: { verts: graphStruct(TINY).verts, edges: graphStruct(TINY).edges } });
+    expect(() => g.out("Z")).toThrow(/no vertex Z/);
+    expect(() => t.graph("g", TINY)).toThrow(/already exists/);
+  });
+
+  it("is frozen, and is not given during an action", () => {
+    const t = new Tracer(defs);
+    const g = t.graph("g", TINY);
+    expect(Object.isFrozen(g)).toBe(true);
+    expect([...g.out("A")].every((a) => Object.isFrozen(a))).toBe(true);
+    t.begin();
+    t.enter(0, {});
+    expect(() => t.graph("h", TINY)).toThrow(/during an action/);
+  });
+});
+
+describe("tracer: each", () => {
+  it("a test step per pull, true with the element and false at the end", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    const got: number[] = [];
+    for (const x of t.each(7, () => ({}), "x", [10, 20], (x) => `take ${x}`)) {
+      t.at(8, { x });
+      got.push(x);
+    }
+    t.exit(0);
+    t.finish();
+    expect(got).toEqual([10, 20]);
+    expect(t.steps.map((s) => [s.at, s.kind, s.result, s.note])).toEqual([
+      [100, "enter", undefined, undefined],
+      [7, "test", true, "take 10"],
+      [8, "stmt", undefined, undefined],
+      [7, "test", true, "take 20"],
+      [8, "stmt", undefined, undefined],
+      [7, "test", false, undefined],
+      [100, "exit", undefined, undefined],
+    ]);
+    // the loop name reaches the frame on the header step, diffed in by the body's first marker
+    expect(t.steps[1].ops).toEqual([{ o: "set", at: { s: "frame0", k: "x" }, v: 10 }]);
+  });
+
+  it("the locals thunk is read at every pull", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    let n = 0;
+    for (const x of t.each(7, () => ({ n }), "x", [1, 2])) {
+      t.at(8, { n, x });
+      n += x;
+    }
+    t.exit(0);
+    t.finish();
+    const sets = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "set" && o.at.k === "n");
+    expect(sets.map((o) => (o.o === "set" ? o.v : null))).toEqual([0, 1, 3]);
+  });
+
+  it("over a tracked seq the loop name holds the item", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    const b = t.seq("b", [0, 0]);
+    t.begin();
+    t.enter(0, {});
+    let k = 0;
+    for (const x of t.each(7, () => ({}), "x", a)) {
+      t.at(8, { x });
+      b[k++] = t.xv("x", x) as number;
+    }
+    t.exit(0);
+    t.finish();
+    expect(t.steps[1].reads).toEqual([{ s: "a", k: 0 }]);
+    expect((t.store.struct("b") as { items: { id: string }[] }).items.map((i) => i.id)).toEqual(["a:0", "a:1"]);
+  });
+
+  it("over anything else the loop name holds no item, even one it held before", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [5, 3]);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    t.bind("x", xe(t, a, 0));
+    for (const x of t.each(7, () => ({}), "x", [5])) {
+      t.at(8, { x });
+      a[1] = t.xv("x", x) as number;
+    }
+    t.exit(0);
+    t.finish();
+    expect((t.store.struct("a") as { items: { id: string }[] }).items.map((i) => i.id)).toEqual(["a:0", "a:1"]);
+  });
+
+  it("an early break closes the source iterator", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    let closed = false;
+    const src = (function* () {
+      try {
+        yield 1;
+        yield 2;
+      } finally {
+        closed = true;
+      }
+    })();
+    for (const x of t.each(7, () => ({}), "x", src)) {
+      t.at(8, { x });
+      break;
+    }
+    t.exit(0);
+    t.finish();
+    expect(closed).toBe(true);
+  });
+
+  it("a body that throws closes the source iterator; one that runs out is not closed again", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    let returns = 0;
+    const src = (): Iterable<number> => {
+      const it = [1, 2][Symbol.iterator]();
+      return { [Symbol.iterator]: () => ({ next: () => it.next(), return: () => (returns++, { done: true, value: undefined }) }) };
+    };
+    expect(() => {
+      for (const x of t.each(7, () => ({}), "x", src())) {
+        t.at(8, { x });
+        throw new Error("body");
+      }
+    }).toThrow("body");
+    expect(returns).toBe(1);
+    for (const x of t.each(7, () => ({}), "x", src())) t.at(8, { x });
+    expect(returns).toBe(1);
+  });
+
+  it("over a seq pushed to and popped in the body, the loop sees the seq as it is at each pull", () => {
+    const t = new Tracer(defs);
+    const a = t.seq("a", [1, 2]);
+    t.begin();
+    t.enter(0, {});
+    const got: number[] = [];
+    for (const x of t.each(7, () => ({}), "x", a)) {
+      t.at(8, { x });
+      got.push(x);
+      if (x === 1) a.push(3);
+      if (x === 2) a.pop();
+    }
+    t.exit(0);
+    t.finish();
+    expect(got).toEqual([1, 2]);
+    expect(t.steps.filter((s) => s.at === 7).map((s) => s.result)).toEqual([true, true, false]);
+    expect(t.real()).toEqual({ a: [1, 2] });
+  });
+
+  it("over a graph's arcs the loop name is a record, and stays in the frame after the loop", () => {
+    const t = new Tracer(defs);
+    const g = t.graph("g", TINY);
+    t.begin();
+    t.enter(0, {});
+    for (const e of t.each(7, () => ({}), "e", g.out("A"))) t.at(8, { e });
+    t.at(9, {});
+    t.exit(0);
+    t.finish();
+    const sets = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "set" && o.at.k === "e");
+    expect(sets.map((o) => (o.o === "set" ? o.v : null))).toEqual([
+      { $rec: { w: 4, id: "A-B", to: "B" } },
+      { $rec: { w: 2, id: "A-C", to: "C" } },
+    ]);
+    const exit = t.steps[t.steps.length - 1].ops.find((o) => o.o === "drop" && o.s === "frame0");
+    expect(exit).toMatchObject({ was: { vals: { e: { $rec: { id: "A-C" } } } } });
+  });
+});
+
+describe("tracer: a role on a vertex", () => {
+  it("stays a ref to the vertex, and is absent for one that is not there", () => {
+    const t = new Tracer(defs);
+    const g = t.graph("g", TINY);
+    let u = "B";
+    t.begin();
+    t.enter(0, { g });
+    t.anno([{ name: "current", kind: "role", get: () => t.slot(g, u) }]);
+    t.at(1, { g });
+    u = "C";
+    t.at(2, { g });
+    u = "Z";
+    t.exit(0);
+    t.finish();
+    const roles = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "set" && o.at.s === "anno:0");
+    expect(roles).toEqual([
+      { o: "set", at: { s: "anno:0", k: "current" }, v: { $ref: { s: "g", k: "B" } } },
+      { o: "set", at: { s: "anno:0", k: "current" }, v: { $ref: { s: "g", k: "C" } }, was: { $ref: { s: "g", k: "B" } } },
+    ]);
+  });
+
+  it("a role on a key of a keyed is a ref, once the key is there; an inherited name is not a key", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    const m = t.make("m", new Map<string, number>()) as Map<string, number>;
+    let k = "toString";
+    t.anno([{ name: "r", kind: "role", get: () => t.slot(m, k) }]);
+    t.at(2, {});
+    k = "a";
+    t.at(3, {});
+    m.set("a", 1);
+    t.at(4, {});
+    t.exit(0);
+    t.finish();
+    const roles = t.steps.flatMap((s) => s.ops).filter((o) => o.o === "set" && o.at.s === "anno:0");
+    expect(roles).toEqual([{ o: "set", at: { s: "anno:0", k: "r" }, v: { $ref: { s: "m", k: "a" } } }]);
+  });
+});
+
+describe("tracer: a session over a map, a set, a graph and a for-of", () => {
+  const SRC = [
+    "type Arc = { id: string; to: string; w: number }",
+    "/** @action */",
+    "export function walk(g: { out(u: string): Iterable<Arc> }, u: string): number {",
+    "  const seen = new Set<string>()",
+    "  const best = new Map<string, number>()",
+    "  let t = 0",
+    "  for (const e of g.out(u)) {",
+    "    seen.add(e.to)",
+    "    best.set(e.to, e.w)",
+    "    t += e.w",
+    "  }",
+    '  best.delete("B")',
+    "  return t",
+    "}",
+  ].join("\n");
+
+  it("runs to the end and steps back to init", () => {
+    const s = new Session(transform("walk", SRC));
+    const t = s.run("walk", [s.graph("g", TINY), "A"]);
+    expect(s.returned).toBe(6);
+    expect(t.init.g).toEqual(graphStruct(TINY));
+    const p = new Player(t);
+    while (p.next());
+    expect(project(p.store.snapshot(), (n) => n.startsWith("frame") || n.startsWith("anno:"))).toEqual(s.real());
+    expect(s.real()).toMatchObject({ seen: { B: true, C: true }, best: { C: 2 } });
+    while (p.prev());
+    expect(p.store.snapshot()).toEqual(t.init);
   });
 });

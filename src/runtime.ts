@@ -1,4 +1,5 @@
 import type { Build, Trace } from "./contract";
+import type { Arc, GraphData } from "./graph";
 import type { Plain } from "./store";
 import { Tracer, type Ctor } from "./tracer";
 
@@ -25,6 +26,11 @@ export class Session {
 
   seq<T>(name: string, values: T[]): T[] {
     return this.tracer.seq(name, values);
+  }
+
+  // a read-only graph, in the store from the start
+  graph(name: string, data: GraphData): { out(u: string): Iterable<Arc> } {
+    return this.tracer.graph(name, data);
   }
 
   create(cls: string, ...args: unknown[]): object {

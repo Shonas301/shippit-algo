@@ -1,4 +1,5 @@
 import type { Item, Loc, Op, Snapshot, SpanDef, SpanInst, Step, StructId, Val } from "./contract";
+import { adjacency, arcsOf, graphStruct, type Arc, type GraphData, type GraphStruct } from "./graph";
 import { Store, type Plain } from "./store";
 
 // a role's get names a slot; the anno holds the item that was there when the slot last changed.
@@ -8,6 +9,7 @@ export type Ctor = new (...args: never[]) => object;
 
 type Open = { step: Step; r: Set<string>; w: Set<string>; reopened: boolean };
 type Token = Item | null;
+type Keyed = Map<unknown, unknown> | Set<unknown>;
 type Live = {
   inst: SpanInst;
   annos: AnnoDef[];
@@ -48,6 +50,8 @@ export class Tracer {
   private dead = new Set<StructId>();
   private homes = new Map<string, Loc>(); // item id → the local that is its only home
   private born = new Map<StructId, number>(); // per seq: ids handed out, so a pop never frees one
+  private keyeds = new Map<StructId, Keyed>();
+  private graphs = new Map<StructId, GraphStruct>();
 
   constructor(
     private defs: SpanDef[],
@@ -69,15 +73,43 @@ export class Tracer {
 
   // a structure the code makes for itself: named after its local, kept for the rest of the session
   make(name: string, target: unknown): unknown {
-    if (!Array.isArray(target)) throw new Error(`tracer: can't track ${name}: not an array`);
+    const keyed = target instanceof Map || target instanceof Set;
+    if (!Array.isArray(target) && !keyed) throw new Error(`tracer: can't track ${name}: not an array, a Map or a Set`);
     if (!this.cur) throw new Error(`tracer: ${name} was made outside a step`);
     let s = name;
     for (let n = 2; this.store.structs[s] || this.dead.has(s); n++) s = `${name}#${n}`;
+    if (keyed) return this.keyed(s, target);
     this.emit({ o: "new", s, shape: "seq" });
     this.born.set(s, 0);
     const proxy = this.track(s, [] as unknown[]);
     this.push(s, target);
     return proxy;
+  }
+
+  // a graph the scene hands in, before any action. the algorithm only reads it: each arc pulled is a read of that edge
+  graph(name: string, data: GraphData): { out(u: string): Iterable<Arc> } {
+    if (this.store.structs[name] || this.dead.has(name)) throw new Error(`tracer: structure ${name} already exists`);
+    if (this.stack.length) throw new Error(`tracer: graph ${name} was given during an action`);
+    const st = graphStruct(data);
+    const adj = adjacency(st);
+    this.store.structs[name] = st;
+    this.graphs.set(name, structuredClone(st));
+    const read = (k: string): void => this.read({ s: name, k });
+    const g = Object.freeze({
+      out: (u: string): Iterable<Arc> => {
+        const arcs = arcsOf(adj, u);
+        return {
+          *[Symbol.iterator]() {
+            for (const a of arcs) {
+              read(a.id);
+              yield a;
+            }
+          },
+        };
+      },
+    });
+    this.locs.set(g, { s: name });
+    return g;
   }
 
   new(cls: Ctor, args: unknown[]): object {
@@ -171,8 +203,9 @@ export class Tracer {
     if (parent) this.open(parent.resume, "stmt", true);
   }
 
-  slot(seq: object, k: number): Val {
-    return { $ref: { s: this.locOf(seq).s, k } };
+  // k: a seq index, a vertex or edge id, or a key
+  slot(of: object, k: number | string): Val {
+    return { $ref: { s: this.locOf(of).s, k } };
   }
 
   range(seq: object, from: number, to: number, closed: boolean): Val {
@@ -220,6 +253,49 @@ export class Tracer {
     return v;
   }
 
+  // for (const x of it): a test step per pull, true while there is another. the caption gets x as its argument.
+  // over a tracked seq x holds the item, like `const x = a[k]`; over anything else it holds none
+  *each<T>(
+    range: number,
+    locals: () => Record<string, unknown>,
+    name: string,
+    it: Iterable<T>,
+    note?: (x: T) => string,
+  ): Generator<T, void, undefined> {
+    const loc = typeof it === "object" && it !== null ? this.locs.get(it) : undefined;
+    const seq = loc ? (this.seqs.get(loc.s) as T[] | undefined) : undefined;
+    const iter = seq ? null : it[Symbol.iterator]();
+    let open = !!iter; // closed by the loop only when it stops early, as for-of does
+    try {
+      for (let k = 0; ; k++) {
+        this.at(range, locals());
+        const c = this.cur as Open;
+        c.step.kind = "test";
+        c.step.result = false;
+        let v: T;
+        let item: Token = null;
+        if (seq && loc) {
+          if (k >= seq.length) return;
+          this.read({ s: loc.s, k });
+          v = seq[k];
+          item = structuredClone(this.store.item({ s: loc.s, k }));
+        } else {
+          open = false; // a next() that throws is not closed either
+          const r = (iter as Iterator<T>).next();
+          if (r.done) return;
+          open = true;
+          v = r.value;
+        }
+        c.step.result = true;
+        this.need().shadow.set(name, { item, v });
+        if (note) c.step.note = this.quiet(() => note(v));
+        yield v;
+      }
+    } finally {
+      if (open) iter?.return?.();
+    }
+  }
+
   // ---- one action
 
   begin(): Snapshot {
@@ -241,6 +317,11 @@ export class Tracer {
   real(): Plain {
     const out: Plain = {};
     for (const [s, t] of this.seqs) out[s] = t.map((v) => this.encode(v));
+    for (const [s, t] of this.keyeds) {
+      const kv: [unknown, unknown][] = t instanceof Set ? [...t].map((k) => [k, true]) : [...t];
+      out[s] = Object.fromEntries(kv.map(([k, v]) => [String(k), this.encode(v)]));
+    }
+    for (const [s, st] of this.graphs) out[s] = { ...(st.directed && { directed: true }), verts: st.verts, edges: st.edges };
     if (this.nodes.size) {
       out.nodes = Object.fromEntries(
         [...this.nodes].map(([id, t]) => [id, { cls: t.constructor.name, f: this.fields(t) }]),
@@ -371,7 +452,7 @@ export class Tracer {
 
   private settle(c: Open): void {
     for (const loc of c.step.writes) {
-      if (this.seqs.has(loc.s) || this.dead.has(loc.s)) continue; // seq writes were placed as they happened
+      if (this.seqs.has(loc.s) || this.dead.has(loc.s) || this.keyeds.has(loc.s)) continue; // placed as they happened
       const target = this.nodes.get(loc.k as string);
       if (!target) throw new Error(`tracer: write to an unknown element ${key(loc)}`);
       this.setIfChanged(loc, this.encode(target[loc.f as string]));
@@ -402,6 +483,86 @@ export class Tracer {
       },
     });
     this.seqs.set(name, target as unknown[]);
+    this.locs.set(target, { s: name });
+    this.locs.set(proxy, { s: name });
+    return proxy;
+  }
+
+  // a Map or a Set, followed key by key. a set member maps to true
+  private keyed(name: StructId, target: Keyed): object {
+    const at = (k: unknown): Loc => {
+      if (typeof k !== "string" && !(typeof k === "number" && Number.isFinite(k))) {
+        throw new Error(`tracer: keyed ${name} takes string or number keys, got ${typeof k} ${String(k)}`);
+      }
+      return { s: name, k };
+    };
+    const put = (k: unknown, v: Val): void => {
+      const loc = at(k);
+      this.write(loc);
+      this.setIfChanged(loc, v);
+    };
+    const map = target instanceof Map ? target : null;
+    const set = target instanceof Set ? target : null;
+    for (const k of target.keys()) at(k); // a bad key throws before anything is made
+    this.emit({ o: "new", s: name, shape: "keyed" });
+    for (const [k, v] of target.entries()) put(k, map ? this.encode(v) : true);
+
+    const read = (k: unknown): void => this.read(at(k));
+    // an iteration reads each key as it yields it
+    function* walk<T>(it: Iterable<T>, keyOf: (x: T) => unknown): Generator<T, undefined, undefined> {
+      for (const x of it) {
+        read(keyOf(x));
+        yield x;
+      }
+      return undefined;
+    }
+    const entries = (): Generator<[unknown, unknown], undefined, undefined> => walk(target.entries(), (e) => e[0]);
+    const api: Record<string | symbol, unknown> = {
+      has: (k: unknown) => (this.read(at(k)), target.has(k)),
+      delete: (k: unknown) => {
+        const loc = at(k);
+        if (!target.has(k)) return false;
+        const was = this.store.get(loc);
+        target.delete(k);
+        this.write(loc);
+        this.emit({ o: "set", at: loc, ...(was !== undefined && { was }) });
+        return true;
+      },
+      clear: () => {
+        throw new Error(`tracer: clear on keyed ${name} is not built`);
+      },
+      keys: () => walk(target.keys(), (k) => k),
+      entries,
+      forEach: (fn: (v: unknown, k: unknown, self: object) => void, thisArg?: unknown) => {
+        for (const [k, v] of entries()) fn.call(thisArg, v, k, proxy);
+      },
+    };
+    if (map) {
+      api.get = (k: unknown) => (this.read(at(k)), map.get(k));
+      // at(k) first: a bad key throws before the map changes
+      api.set = (k: unknown, v: unknown) => (at(k), map.set(k, v), put(k, this.encode(v)), proxy);
+      api.values = () => (function* () {
+        for (const [, v] of entries()) yield v;
+      })();
+      api[Symbol.iterator] = entries;
+    } else if (set) {
+      api.add = (k: unknown) => (at(k), set.add(k), put(k, true), proxy);
+      api.values = api.keys;
+      api[Symbol.iterator] = api.keys;
+    }
+    const proxy: object = new Proxy(target, {
+      get: (t, p) => {
+        if (p === "size") return t.size;
+        if (Object.hasOwn(api, p)) return api[p];
+        const v: unknown = Reflect.get(t, p, t);
+        // a method not followed here would change or read the real structure behind the mirror's back
+        if (typeof v === "function" && p !== "constructor") {
+          throw new Error(`tracer: ${String(p)} on keyed ${name} is not built`);
+        }
+        return v;
+      },
+    });
+    this.keyeds.set(name, target);
     this.locs.set(target, { s: name });
     this.locs.set(proxy, { s: name });
     return proxy;
@@ -577,7 +738,14 @@ export class Tracer {
       if (v === null || typeof v !== "object" || !("$ref" in v)) throw new Error(`tracer: role ${def.name} names no slot`);
       const at = v.$ref;
       const st = this.store.structs[at.s];
-      if (st?.shape !== "seq") throw new Error(`tracer: role ${def.name} names ${at.s}, which is not a seq`);
+      if (st?.shape === "graph" || st?.shape === "keyed") {
+        // a vertex, an edge or a key is its own identity: the role stays a ref. one not there binds nothing
+        const k = String(at.k);
+        const there = st.shape === "graph" ? Object.hasOwn(st.verts, k) || Object.hasOwn(st.edges, k) : Object.hasOwn(st.vals, k);
+        if (there) this.setIfChanged({ s: live.anno, k: def.name }, v);
+        continue;
+      }
+      if (st?.shape !== "seq") throw new Error(`tracer: role ${def.name} names ${at.s}, which is not a seq, a graph or a keyed`);
       const k = at.k as number;
       if (!Number.isInteger(k) || k < 0 || k >= st.items.length) continue;
       if (live.slots.get(def.name) === key(at)) continue;
