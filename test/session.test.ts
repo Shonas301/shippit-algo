@@ -190,3 +190,34 @@ export function f(k: string): number {
     check(made, t);
   });
 });
+
+describe("session: locals named like the tracer's own structures", () => {
+  it("nodes beside a new element, and frame1 beside a call", () => {
+    const src = `class N { v: number; constructor(v: number) { this.v = v } }
+function id(x: number): number {
+  return x
+}
+/** @action */
+export function f(): number {
+  const nodes: N[] = []
+  const frame1 = new Map<string, number>()
+  nodes.push(new N(1))
+  frame1.set("a", id(4))
+  return frame1.get("a")!
+}
+`;
+    const s = new Session(transform("f", src));
+    const trace = s.run("f", []);
+    expect(s.returned).toBe(4);
+    expect(s.real()).toEqual({
+      "nodes#2": [{ $ref: { s: "nodes", k: "n1" } }],
+      "frame1#2": { a: 4 },
+      nodes: { n1: { cls: "N", f: { v: 1 } } },
+    });
+    const p = new Player(trace);
+    while (p.next());
+    expect(project(p.store.snapshot())).toEqual(s.real());
+    while (p.prev());
+    expect(p.store.snapshot()).toEqual(trace.init);
+  });
+});

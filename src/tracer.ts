@@ -28,6 +28,8 @@ const sameLoc = (a: Loc, b: Loc): boolean => key(a) === key(b);
 const locsOf = (o: Op): Loc[] => (o.o === "move" ? [o.from, o.to] : o.o === "swap" ? [o.a, o.b] : "at" in o ? [o.at] : []);
 const touches = (o: Op, l: Loc): boolean =>
   o.o === "ins" || o.o === "del" ? o.at.s === l.s : locsOf(o).some((x) => sameLoc(x, l));
+// ids the tracer makes for itself: the elements, a frame per span, its annotations
+const reserved = (s: StructId): boolean => s === "nodes" || /^frame\d+$/.test(s) || s.startsWith("anno:");
 const index = (p: string | symbol): number | null =>
   typeof p === "string" && /^(0|[1-9]\d*)$/.test(p) ? Number(p) : null;
 
@@ -63,7 +65,7 @@ export class Tracer {
   // ---- structures
 
   seq<T>(name: string, values: T[]): T[] {
-    if (this.store.has(name)) throw new Error(`tracer: structure ${name} already exists`);
+    this.free(name);
     const target = values.slice();
     setOwn(this.store.structs, name, {
       shape: "seq",
@@ -78,8 +80,9 @@ export class Tracer {
     const keyed = target instanceof Map || target instanceof Set;
     if (!Array.isArray(target) && !keyed) throw new Error(`tracer: can't track ${name}: not an array, a Map or a Set`);
     if (!this.cur) throw new Error(`tracer: ${name} was made outside a step`);
+    if (name.startsWith("anno:")) this.free(name); // no suffix gets out of a kept prefix. no local is spelled so
     let s = name;
-    for (let n = 2; this.store.has(s) || this.dead.has(s); n++) s = `${name}#${n}`;
+    for (let n = 2; reserved(s) || this.store.has(s) || this.dead.has(s); n++) s = `${name}#${n}`;
     if (keyed) return this.keyed(s, target);
     this.emit({ o: "new", s, shape: "seq" });
     this.born.set(s, 0);
@@ -90,7 +93,7 @@ export class Tracer {
 
   // a graph the scene hands in, before any action. the algorithm only reads it: each arc pulled is a read of that edge
   graph(name: string, data: GraphData): { out(u: string): Iterable<Arc> } {
-    if (this.store.has(name) || this.dead.has(name)) throw new Error(`tracer: structure ${name} already exists`);
+    this.free(name);
     if (this.stack.length) throw new Error(`tracer: graph ${name} was given during an action`);
     const st = graphStruct(data);
     const adj = adjacency(st);
@@ -362,6 +365,12 @@ export class Tracer {
     const d = this.defs[id];
     if (!d) throw new Error(`tracer: no span def ${id}`);
     return d;
+  }
+
+  // a name handed in from outside gets no suffix: it's free or it throws
+  private free(name: StructId): void {
+    if (reserved(name)) throw new Error(`tracer: ${name} is an id the tracer keeps for itself; give the structure another name`);
+    if (this.store.has(name) || this.dead.has(name)) throw new Error(`tracer: structure ${name} already exists`);
   }
 
   private locOf(o: object): Loc {

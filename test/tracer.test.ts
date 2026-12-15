@@ -678,6 +678,32 @@ describe("tracer: a seq that grows and shrinks", () => {
     expect(() => t.make("d", new Date(0))).toThrow(/can't track d/);
   });
 
+  it("make treats an id the tracer keeps for itself as taken", () => {
+    const t = new Tracer(defs);
+    t.begin();
+    t.enter(0, {});
+    t.at(1, {});
+    for (const name of ["nodes", "frame1", "frame12"]) {
+      expect(t.encode(t.make(name, []))).toEqual({ $ref: { s: `${name}#2` } });
+      expect(t.encode(t.make(name, new Map()))).toEqual({ $ref: { s: `${name}#3` } });
+    }
+    // a suffix would still start with anno:
+    expect(() => t.make("anno:0", [])).toThrow("tracer: anno:0 is an id the tracer keeps for itself");
+    // only the whole name counts
+    for (const name of ["node", "frame", "frames1", "frame1x", "anno"]) {
+      expect(t.encode(t.make(name, []))).toEqual({ $ref: { s: name } });
+    }
+  });
+
+  it("a seq or a graph handed in under a kept id is loud", () => {
+    const t = new Tracer(defs);
+    for (const name of ["nodes", "frame0", "anno:3"]) {
+      expect(() => t.seq(name, [1])).toThrow(`tracer: ${name} is an id the tracer keeps for itself`);
+      expect(() => t.graph(name, TINY)).toThrow(`tracer: ${name} is an id the tracer keeps for itself`);
+    }
+    expect(t.store.structs).toEqual({});
+  });
+
   it("make outside a step is loud", () => {
     const t = new Tracer(defs);
     expect(() => t.make("q", [])).toThrow(/q was made outside a step/);
