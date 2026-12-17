@@ -37,4 +37,4 @@ how identity works (spike 2): the transform marks pure transfers (an element rea
 
 limits: values passed through a return or a call argument carry no identity; a destructuring with a local target is not marked; a call inside a destructuring source can drop its tokens; a slice that outlives its frame throws.
 
-the contract and the thinking behind it live in shippit-site's `.thinking/` (stream `algo-visualization`).
+the contract and the thinking behind it live one level up, in `../.thinking/` (stream `algo-visualization`; local, not committed).
