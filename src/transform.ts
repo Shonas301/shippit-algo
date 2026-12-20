@@ -20,6 +20,39 @@ type Edit = { pos: number; end?: number; text: string };
 type Ctx = { fname: string; n: number; scope: string[][] };
 type Anno = Extract<Directive, { kind: "role" | "region" }>;
 
+type TransformState = {
+  on: boolean;
+  display: string;
+  sf: ts.SourceFile;
+  directives: Directive[];
+  edits: Edit[];
+  ranges: Range[];
+  spans: SpanDef[];
+  actions: string[];
+  claimed: Set<Directive>;
+  classes: string[];
+  traced: Set<string>;
+  lineOf: (pos: number) => number;
+  addRange: (start: number, end: number, anchor: string) => number;
+  take: (line: number, kinds: Directive["kind"][]) => Directive[];
+  at: (ctx: Ctx, start: number, end: number, line: number, allowFold: boolean) => string;
+  rewriteNews: (node: ts.Node) => void;
+  wrapTest: (expr: ts.Expression, ctx: Ctx, line: number) => void;
+};
+
+const ASSIGN_RANGE = [ts.SyntaxKind.FirstAssignment, ts.SyntaxKind.LastAssignment] as const;
+const isPlace = (e: ts.Expression): boolean => ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e);
+const localsOf = (ctx: Ctx, without?: string): string =>
+  `{ ${[...new Set(ctx.scope.flat())].filter((n) => n !== without).join(", ")} }`;
+const declared = (list: ts.VariableDeclarationList): string[] =>
+  list.declarations.flatMap((d) => (ts.isIdentifier(d.name) ? [d.name.text] : []));
+
+// a map, a set or an empty array bound at its declaration is a structure the tracer follows, named after the local.
+// an array with elements is data and stays plain
+const isMade = (e: ts.Expression): boolean =>
+  (ts.isArrayLiteralExpression(e) && e.elements.length === 0) ||
+  (ts.isNewExpression(e) && ts.isIdentifier(e.expression) && (e.expression.text === "Map" || e.expression.text === "Set"));
+
 const UNSUPPORTED = [
   ts.SyntaxKind.ForInStatement,
   ts.SyntaxKind.SwitchStatement,
@@ -67,30 +100,6 @@ export function transform(name: string, source: string, opts: { directives?: boo
   const inlined = new Set(directives.flatMap((d) => (d.kind === "inline" && fnAt.has(d.line) ? [fnAt.get(d.line) as string] : [])));
   const traced = new Set([...fnAt.values()].filter((n) => !inlined.has(n)));
 
-  const ASSIGN = [ts.SyntaxKind.FirstAssignment, ts.SyntaxKind.LastAssignment];
-  const isPlace = (e: ts.Expression): boolean => ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e);
-
-  // an inlined function is a pure reader: its reads land on the calling statement's step and it gets no span
-  const checkInline = (fn: ts.FunctionDeclaration, fname: string): void => {
-    const bad = (n: ts.Node, what: string): never => {
-      throw new Error(`transform: @inline ${fname} ${what} on line ${lineOf(n.getStart(sf)) + 1}; only a pure reader can be inlined`);
-    };
-    const visit = (n: ts.Node): void => {
-      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ASSIGN[0] && n.operatorToken.kind <= ASSIGN[1] && isPlace(n.left)) {
-        bad(n, "writes a field");
-      }
-      if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && isPlace(n.operand)) {
-        const op = n.operator;
-        if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) bad(n, "writes a field");
-      }
-      if (ts.isDeleteExpression(n)) bad(n, "deletes a field");
-      if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && classes.includes(n.expression.text)) bad(n, "creates a tracked object");
-      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && traced.has(n.expression.text)) bad(n, `calls traced ${n.expression.text}`);
-      ts.forEachChild(n, visit);
-    };
-    if (fn.body) visit(fn.body);
-  };
-
   const addRange = (start: number, end: number, anchor: string): number => {
     ranges.push({ id: ranges.length, start, end, anchor });
     return ranges.length - 1;
@@ -102,11 +111,6 @@ export function transform(name: string, source: string, opts: { directives?: boo
     for (const d of got) claimed.add(d);
     return got;
   };
-
-  const localsOf = (ctx: Ctx, without?: string): string => `{ ${[...new Set(ctx.scope.flat())].filter((n) => n !== without).join(", ")} }`;
-
-  const declared = (list: ts.VariableDeclarationList): string[] =>
-    list.declarations.flatMap((d) => (ts.isIdentifier(d.name) ? [d.name.text] : []));
 
   const at = (ctx: Ctx, start: number, end: number, line: number, allowFold: boolean): string => {
     const id = addRange(start, end, `${ctx.fname}:${ctx.n++}`);
@@ -143,217 +147,27 @@ export function transform(name: string, source: string, opts: { directives?: boo
     edits.push({ pos: expr.end, text: ")" });
   };
 
-  // body: the locals declared at the top level of the function. the thunk sits above them, so it waits for those it names
-  const annoThunk = (d: Anno, body: string[]): string => {
-    const named = new Set(`${d.struct} ${d.from} ${d.to ?? ""}`.match(/(?<![\w$.])[A-Za-z_$][\w$]*/g));
-    const needs = body.filter((n) => named.has(n));
-    const get = d.kind === "role" ? `$.slot(${d.struct}, ${d.from})` : `$.range(${d.struct}, ${d.from}, ${d.to}, ${d.closed})`;
-    const tail = needs.length ? `, needs: ${JSON.stringify(needs)}` : "";
-    return `{ name: ${JSON.stringify(d.name)}, kind: "${d.kind}", get: () => ${get}${tail} }`;
+  const state: TransformState = {
+    on,
+    display,
+    sf,
+    directives,
+    edits,
+    ranges,
+    spans,
+    actions,
+    claimed,
+    classes,
+    traced,
+    lineOf,
+    addRange,
+    take,
+    at,
+    rewriteNews,
+    wrapTest,
   };
 
-  // a transfer source: an element read, a local, or a ternary or parens over them
-  const isSource = (e: ts.Expression, ctx: Ctx): boolean => {
-    if (ts.isParenthesizedExpression(e)) return isSource(e.expression, ctx);
-    if (ts.isElementAccessExpression(e)) return !e.questionDotToken;
-    if (ts.isIdentifier(e)) return ctx.scope.some((names) => names.includes(e.text));
-    if (ts.isConditionalExpression(e)) return isSource(e.whenTrue, ctx) || isSource(e.whenFalse, ctx);
-    return false;
-  };
-
-  // every evaluated source position pushes one token: a leaf its item, anything else null
-  const wrapSource = (e: ts.Expression, ctx: Ctx): void => {
-    if (ts.isParenthesizedExpression(e)) return wrapSource(e.expression, ctx);
-    if (ts.isConditionalExpression(e)) {
-      wrapSource(e.whenTrue, ctx);
-      wrapSource(e.whenFalse, ctx);
-      return;
-    }
-    const start = e.getStart(sf);
-    if (ts.isElementAccessExpression(e) && !e.questionDotToken) {
-      edits.push({ pos: start, text: "$.xe(" });
-      edits.push({ pos: e.expression.end, end: e.argumentExpression.getStart(sf), text: ", " });
-      edits.push({ pos: e.argumentExpression.end, end: e.end, text: ")" });
-      return;
-    }
-    if (ts.isIdentifier(e) && isSource(e, ctx)) {
-      edits.push({ pos: start, end: e.end, text: `$.xv(${JSON.stringify(e.text)}, ${e.text})` });
-      return;
-    }
-    edits.push({ pos: start, text: "$.xn(" });
-    edits.push({ pos: e.end, text: ")" });
-  };
-
-  const bindTo = (name: string, e: ts.Expression, ctx: Ctx): void => {
-    edits.push({ pos: e.getStart(sf), text: `$.bind(${JSON.stringify(name)}, ` });
-    wrapSource(e, ctx);
-    edits.push({ pos: e.end, text: ")" });
-  };
-
-  // every binding of a local is marked, transfer or not: a computed value must clear what the local held
-  const bindDecls = (list: ts.VariableDeclarationList, ctx: Ctx): void => {
-    for (const d of list.declarations) {
-      if (ts.isIdentifier(d.name) && d.initializer) bindTo(d.name.text, d.initializer, ctx);
-    }
-  };
-
-  // a map, a set or an empty array bound at its declaration is a structure the tracer follows, named after the local.
-  // an array with elements is data and stays plain
-  const isMade = (e: ts.Expression): boolean =>
-    (ts.isArrayLiteralExpression(e) && e.elements.length === 0) ||
-    (ts.isNewExpression(e) && ts.isIdentifier(e.expression) && (e.expression.text === "Map" || e.expression.text === "Set"));
-
-  // pushed after bindDecls, so $.make sits inside $.bind and the shadow holds the tracked proxy
-  const makeDecls = (list: ts.VariableDeclarationList): void => {
-    for (const d of list.declarations) {
-      if (!ts.isIdentifier(d.name) || !d.initializer || !isMade(d.initializer)) continue;
-      edits.push({ pos: d.initializer.getStart(sf), text: `$.make(${JSON.stringify(d.name.text)}, ` });
-      edits.push({ pos: d.initializer.end, text: ")" });
-    }
-  };
-
-  // marks pure transfers so the tracer can carry item identity through them. same with directives on or off
-  const markTransfers = (stmt: ts.Statement, ctx: Ctx): void => {
-    if (ts.isVariableStatement(stmt)) return bindDecls(stmt.declarationList, ctx);
-    if (!ts.isExpressionStatement(stmt)) return;
-    const e = stmt.expression;
-    if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
-    const { left, right } = e;
-    if (ts.isIdentifier(left)) return bindTo(left.text, right, ctx);
-    if (ts.isElementAccessExpression(left) && isSource(right, ctx)) return wrapSource(right, ctx);
-    if (
-      ts.isArrayLiteralExpression(left) &&
-      ts.isArrayLiteralExpression(right) &&
-      left.elements.length === right.elements.length &&
-      left.elements.every((t) => ts.isElementAccessExpression(t)) &&
-      right.elements.some((s) => isSource(s, ctx))
-    ) {
-      for (const s of right.elements) wrapSource(s, ctx);
-      // a target off a tracked seq must still use up its token
-      for (const t of left.elements) {
-        const obj = (t as ts.ElementAccessExpression).expression;
-        edits.push({ pos: obj.getStart(sf), text: "$.xt(" });
-        edits.push({ pos: obj.end, text: ")" });
-      }
-    }
-  };
-
-  function visitBlock(block: ts.Block, ctx: Ctx): void {
-    ctx.scope.push([]);
-    for (const s of block.statements) visitStatement(s, ctx, true);
-    ctx.scope.pop();
-  }
-
-  function visitFunction(fn: ts.FunctionDeclaration): void {
-    if (!fn.body || !fn.name) return;
-    const fname = fn.name.text;
-    const start = fn.getStart(sf);
-    const params = fn.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : []));
-    const isAction = take(lineOf(start), ["action"]).length > 0;
-    if (take(lineOf(start), ["inline"]).length > 0) {
-      if (isAction) throw new Error(`transform: ${fname} is both @action and @inline`);
-      return checkInline(fn, fname);
-    }
-    const spanId = spans.length;
-    spans.push({ id: spanId, name: fname, kind: isAction ? "action" : "call", range: addRange(start, fn.end, fname), params });
-    if (isAction) actions.push(fname);
-
-    const first = lineOf(fn.body.getStart(sf));
-    const last = lineOf(fn.body.end);
-    const annos = directives.filter(
-      (d): d is Anno => (d.kind === "role" || d.kind === "region") && !claimed.has(d) && d.line >= first && d.line <= last,
-    );
-    for (const d of annos) claimed.add(d);
-
-    let head = ` $.enter(${spanId}, { ${params.join(", ")} }); try {`;
-    const body = fn.body.statements.flatMap((s) => (ts.isVariableStatement(s) ? declared(s.declarationList) : []));
-    if (on && annos.length) head += ` $.anno([${annos.map((d) => annoThunk(d, body)).join(", ")}]);`;
-    edits.push({ pos: fn.body.getStart(sf) + 1, text: head });
-    visitBlock(fn.body, { fname, n: 0, scope: [params.slice()] });
-    edits.push({ pos: fn.body.end - 1, text: ` } finally { $.exit(${spanId}); } ` });
-  }
-
-  function visitStatement(stmt: ts.Statement, ctx: Ctx, inBlock: boolean): void {
-    const start = stmt.getStart(sf);
-    const line = lineOf(start);
-    if (UNSUPPORTED.includes(stmt.kind)) {
-      throw new Error(`transform: ${ts.SyntaxKind[stmt.kind]} on line ${line + 1} is not in spike 1`);
-    }
-    if (ts.isBlock(stmt)) return visitBlock(stmt, ctx);
-    if (ts.isFunctionDeclaration(stmt)) return visitFunction(stmt);
-    if (ts.isIfStatement(stmt)) {
-      wrapTest(stmt.expression, ctx, line);
-      visitStatement(stmt.thenStatement, ctx, false);
-      if (stmt.elseStatement) visitStatement(stmt.elseStatement, ctx, false);
-      return;
-    }
-    if (ts.isWhileStatement(stmt) || ts.isDoStatement(stmt)) {
-      wrapTest(stmt.expression, ctx, lineOf(stmt.expression.getStart(sf)));
-      visitStatement(stmt.statement, ctx, false);
-      return;
-    }
-    if (ts.isForOfStatement(stmt)) {
-      const init = stmt.initializer;
-      const decl = ts.isVariableDeclarationList(init) && init.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let) ? init : undefined;
-      const one = decl?.declarations.length === 1 ? decl.declarations[0] : undefined;
-      if (stmt.awaitModifier || !one || !ts.isIdentifier(one.name)) {
-        throw new Error(`transform: for-of on line ${line + 1} needs one declared name, as in "for (const x of xs)"`);
-      }
-      const name = one.name.text;
-      const expr = stmt.expression;
-      // a test step per pull. the iterable is a thunk, run inside the first of them; parens keep a leading { a value.
-      // the locals are a thunk read at each pull; the loop name is unbound where it is made,
-      // and an outer local it shadows is unreachable there, so neither is in it
-      const id = addRange(init.getStart(sf), expr.end, `${ctx.fname}:${ctx.n++}`);
-      const step = take(line, ["step"]).find((d): d is Extract<Directive, { kind: "step" }> => d.kind === "step");
-      const [lp, rp] = display[expr.getStart(sf)] === "{" ? ["(", ")"] : ["", ""];
-      edits.push({ pos: expr.getStart(sf), text: `$.each(${id}, () => (${localsOf(ctx, name)}), ${JSON.stringify(name)}, () => ${lp}` });
-      rewriteNews(expr);
-      // the caption takes the loop name as its argument
-      edits.push({ pos: expr.end, text: rp + (on && step ? `, (${name}) => ${template(step.text)})` : ")") });
-      ctx.scope.push([name]);
-      visitStatement(stmt.statement, ctx, false);
-      ctx.scope.pop();
-      return;
-    }
-    if (ts.isForStatement(stmt)) {
-      const names: string[] = [];
-      let pre = "";
-      if (stmt.initializer) {
-        const init = stmt.initializer;
-        pre = at(ctx, init.getStart(sf), init.end, line, true) + "; ";
-        if (ts.isVariableDeclarationList(init)) {
-          bindDecls(init, ctx);
-          names.push(...declared(init));
-        }
-      }
-      const wrap = !inBlock && pre !== "";
-      if (pre) edits.push({ pos: start, text: wrap ? "{ " + pre : pre });
-      if (stmt.initializer) rewriteNews(stmt.initializer);
-      ctx.scope.push(names);
-      if (stmt.condition) wrapTest(stmt.condition, ctx, lineOf(stmt.condition.getStart(sf)));
-      if (stmt.incrementor) {
-        const inc = stmt.incrementor;
-        edits.push({ pos: inc.getStart(sf), text: `(${at(ctx, inc.getStart(sf), inc.end, -1, false)}, ` });
-        rewriteNews(inc);
-        edits.push({ pos: inc.end, text: ")" });
-      }
-      visitStatement(stmt.statement, ctx, false);
-      ctx.scope.pop();
-      if (wrap) edits.push({ pos: stmt.end, text: " }" });
-      return;
-    }
-    // a simple statement
-    const marker = at(ctx, start, stmt.end, line, true) + "; ";
-    edits.push({ pos: start, text: inBlock ? marker : "{ " + marker });
-    markTransfers(stmt, ctx);
-    if (ts.isVariableStatement(stmt)) makeDecls(stmt.declarationList);
-    rewriteNews(stmt);
-    if (!inBlock) edits.push({ pos: stmt.end, text: " }" });
-    if (ts.isVariableStatement(stmt)) ctx.scope[ctx.scope.length - 1].push(...declared(stmt.declarationList));
-  }
-
-  for (const s of sf.statements) if (ts.isFunctionDeclaration(s)) visitFunction(s);
+  for (const s of sf.statements) if (ts.isFunctionDeclaration(s)) visitFunction(state, s);
 
   const dangling = directives.find((d) => !claimed.has(d));
   if (dangling) throw new Error(`transform: @${dangling.kind} near display line ${dangling.line + 1} attaches to nothing`);
@@ -368,4 +182,239 @@ export function transform(name: string, source: string, opts: { directives?: boo
     actions,
     classes,
   };
+}
+
+// ---- @inline purity check
+
+// an inlined function is a pure reader: its reads land on the calling statement's step and it gets no span
+function checkInline(st: TransformState, fn: ts.FunctionDeclaration, fname: string): void {
+  const bad = (n: ts.Node, what: string): never => {
+    throw new Error(`transform: @inline ${fname} ${what} on line ${st.lineOf(n.getStart(st.sf)) + 1}; only a pure reader can be inlined`);
+  };
+  const visit = (n: ts.Node): void => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ASSIGN_RANGE[0] && n.operatorToken.kind <= ASSIGN_RANGE[1] && isPlace(n.left)) {
+      bad(n, "writes a field");
+    }
+    if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && isPlace(n.operand)) {
+      const op = n.operator;
+      if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) bad(n, "writes a field");
+    }
+    if (ts.isDeleteExpression(n)) bad(n, "deletes a field");
+    if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && st.classes.includes(n.expression.text)) bad(n, "creates a tracked object");
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && st.traced.has(n.expression.text)) bad(n, `calls traced ${n.expression.text}`);
+    ts.forEachChild(n, visit);
+  };
+  if (fn.body) visit(fn.body);
+}
+
+// ---- annotation thunks
+
+// body: the locals declared at the top level of the function. the thunk sits above them, so it waits for those it names
+function annoThunk(d: Anno, body: string[]): string {
+  const named = new Set(`${d.struct} ${d.from} ${d.to ?? ""}`.match(/(?<![\w$.])[A-Za-z_$][\w$]*/g));
+  const needs = body.filter((n) => named.has(n));
+  const get = d.kind === "role" ? `$.slot(${d.struct}, ${d.from})` : `$.range(${d.struct}, ${d.from}, ${d.to}, ${d.closed})`;
+  const tail = needs.length ? `, needs: ${JSON.stringify(needs)}` : "";
+  return `{ name: ${JSON.stringify(d.name)}, kind: "${d.kind}", get: () => ${get}${tail} }`;
+}
+
+// ---- transfer-token marking (item identity dataflow)
+
+// a transfer source: an element read, a local, or a ternary or parens over them
+function isSource(e: ts.Expression, ctx: Ctx): boolean {
+  if (ts.isParenthesizedExpression(e)) return isSource(e.expression, ctx);
+  if (ts.isElementAccessExpression(e)) return !e.questionDotToken;
+  if (ts.isIdentifier(e)) return ctx.scope.some((names) => names.includes(e.text));
+  if (ts.isConditionalExpression(e)) return isSource(e.whenTrue, ctx) || isSource(e.whenFalse, ctx);
+  return false;
+}
+
+// every evaluated source position pushes one token: a leaf its item, anything else null
+function wrapSource(st: TransformState, e: ts.Expression, ctx: Ctx): void {
+  if (ts.isParenthesizedExpression(e)) return wrapSource(st, e.expression, ctx);
+  if (ts.isConditionalExpression(e)) {
+    wrapSource(st, e.whenTrue, ctx);
+    wrapSource(st, e.whenFalse, ctx);
+    return;
+  }
+  const start = e.getStart(st.sf);
+  if (ts.isElementAccessExpression(e) && !e.questionDotToken) {
+    st.edits.push({ pos: start, text: "$.xe(" });
+    st.edits.push({ pos: e.expression.end, end: e.argumentExpression.getStart(st.sf), text: ", " });
+    st.edits.push({ pos: e.argumentExpression.end, end: e.end, text: ")" });
+    return;
+  }
+  if (ts.isIdentifier(e) && isSource(e, ctx)) {
+    st.edits.push({ pos: start, end: e.end, text: `$.xv(${JSON.stringify(e.text)}, ${e.text})` });
+    return;
+  }
+  st.edits.push({ pos: start, text: "$.xn(" });
+  st.edits.push({ pos: e.end, text: ")" });
+}
+
+function bindTo(st: TransformState, name: string, e: ts.Expression, ctx: Ctx): void {
+  st.edits.push({ pos: e.getStart(st.sf), text: `$.bind(${JSON.stringify(name)}, ` });
+  wrapSource(st, e, ctx);
+  st.edits.push({ pos: e.end, text: ")" });
+}
+
+// every binding of a local is marked, transfer or not: a computed value must clear what the local held
+function bindDecls(st: TransformState, list: ts.VariableDeclarationList, ctx: Ctx): void {
+  for (const d of list.declarations) {
+    if (ts.isIdentifier(d.name) && d.initializer) bindTo(st, d.name.text, d.initializer, ctx);
+  }
+}
+
+// pushed after bindDecls, so $.make sits inside $.bind and the shadow holds the tracked proxy
+function makeDecls(st: TransformState, list: ts.VariableDeclarationList): void {
+  for (const d of list.declarations) {
+    if (!ts.isIdentifier(d.name) || !d.initializer || !isMade(d.initializer)) continue;
+    st.edits.push({ pos: d.initializer.getStart(st.sf), text: `$.make(${JSON.stringify(d.name.text)}, ` });
+    st.edits.push({ pos: d.initializer.end, text: ")" });
+  }
+}
+
+// marks pure transfers so the tracer can carry item identity through them. same with directives on or off
+function markTransfers(st: TransformState, stmt: ts.Statement, ctx: Ctx): void {
+  if (ts.isVariableStatement(stmt)) return bindDecls(st, stmt.declarationList, ctx);
+  if (!ts.isExpressionStatement(stmt)) return;
+  const e = stmt.expression;
+  if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+  const { left, right } = e;
+  if (ts.isIdentifier(left)) return bindTo(st, left.text, right, ctx);
+  if (ts.isElementAccessExpression(left) && isSource(right, ctx)) return wrapSource(st, right, ctx);
+  if (
+    ts.isArrayLiteralExpression(left) &&
+    ts.isArrayLiteralExpression(right) &&
+    left.elements.length === right.elements.length &&
+    left.elements.every((t) => ts.isElementAccessExpression(t)) &&
+    right.elements.some((s) => isSource(s, ctx))
+  ) {
+    for (const s of right.elements) wrapSource(st, s, ctx);
+    // a target off a tracked seq must still use up its token
+    for (const t of left.elements) {
+      const obj = (t as ts.ElementAccessExpression).expression;
+      st.edits.push({ pos: obj.getStart(st.sf), text: "$.xt(" });
+      st.edits.push({ pos: obj.end, text: ")" });
+    }
+  }
+}
+
+// ---- AST visitors
+
+function visitBlock(st: TransformState, block: ts.Block, ctx: Ctx): void {
+  ctx.scope.push([]);
+  for (const s of block.statements) visitStatement(st, s, ctx, true);
+  ctx.scope.pop();
+}
+
+function visitFunction(st: TransformState, fn: ts.FunctionDeclaration): void {
+  if (!fn.body || !fn.name) return;
+  const fname = fn.name.text;
+  const start = fn.getStart(st.sf);
+  const params = fn.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : []));
+  const isAction = st.take(st.lineOf(start), ["action"]).length > 0;
+  if (st.take(st.lineOf(start), ["inline"]).length > 0) {
+    if (isAction) throw new Error(`transform: ${fname} is both @action and @inline`);
+    return checkInline(st, fn, fname);
+  }
+  const spanId = st.spans.length;
+  st.spans.push({ id: spanId, name: fname, kind: isAction ? "action" : "call", range: st.addRange(start, fn.end, fname), params });
+  if (isAction) st.actions.push(fname);
+
+  const first = st.lineOf(fn.body.getStart(st.sf));
+  const last = st.lineOf(fn.body.end);
+  const annos = st.directives.filter(
+    (d): d is Anno => (d.kind === "role" || d.kind === "region") && !st.claimed.has(d) && d.line >= first && d.line <= last,
+  );
+  for (const d of annos) st.claimed.add(d);
+
+  let head = ` $.enter(${spanId}, { ${params.join(", ")} }); try {`;
+  const body = fn.body.statements.flatMap((s) => (ts.isVariableStatement(s) ? declared(s.declarationList) : []));
+  if (st.on && annos.length) head += ` $.anno([${annos.map((d) => annoThunk(d, body)).join(", ")}]);`;
+  st.edits.push({ pos: fn.body.getStart(st.sf) + 1, text: head });
+  visitBlock(st, fn.body, { fname, n: 0, scope: [params.slice()] });
+  st.edits.push({ pos: fn.body.end - 1, text: ` } finally { $.exit(${spanId}); } ` });
+}
+
+function visitForOf(st: TransformState, stmt: ts.ForOfStatement, ctx: Ctx, line: number): void {
+  const init = stmt.initializer;
+  const decl = ts.isVariableDeclarationList(init) && init.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let) ? init : undefined;
+  const one = decl?.declarations.length === 1 ? decl.declarations[0] : undefined;
+  if (stmt.awaitModifier || !one || !ts.isIdentifier(one.name)) {
+    throw new Error(`transform: for-of on line ${line + 1} needs one declared name, as in "for (const x of xs)"`);
+  }
+  const name = one.name.text;
+  const expr = stmt.expression;
+  // a test step per pull. the iterable is a thunk, run inside the first of them; parens keep a leading { a value.
+  // the locals are a thunk read at each pull; the loop name is unbound where it is made,
+  // and an outer local it shadows is unreachable there, so neither is in it
+  const id = st.addRange(init.getStart(st.sf), expr.end, `${ctx.fname}:${ctx.n++}`);
+  const step = st.take(line, ["step"]).find((d): d is Extract<Directive, { kind: "step" }> => d.kind === "step");
+  const [lp, rp] = st.display[expr.getStart(st.sf)] === "{" ? ["(", ")"] : ["", ""];
+  st.edits.push({ pos: expr.getStart(st.sf), text: `$.each(${id}, () => (${localsOf(ctx, name)}), ${JSON.stringify(name)}, () => ${lp}` });
+  st.rewriteNews(expr);
+  // the caption takes the loop name as its argument
+  st.edits.push({ pos: expr.end, text: rp + (st.on && step ? `, (${name}) => ${template(step.text)})` : ")") });
+  ctx.scope.push([name]);
+  visitStatement(st, stmt.statement, ctx, false);
+  ctx.scope.pop();
+}
+
+function visitFor(st: TransformState, stmt: ts.ForStatement, ctx: Ctx, start: number, line: number, inBlock: boolean): void {
+  const names: string[] = [];
+  let pre = "";
+  if (stmt.initializer) {
+    const init = stmt.initializer;
+    pre = st.at(ctx, init.getStart(st.sf), init.end, line, true) + "; ";
+    if (ts.isVariableDeclarationList(init)) {
+      bindDecls(st, init, ctx);
+      names.push(...declared(init));
+    }
+  }
+  const wrap = !inBlock && pre !== "";
+  if (pre) st.edits.push({ pos: start, text: wrap ? "{ " + pre : pre });
+  if (stmt.initializer) st.rewriteNews(stmt.initializer);
+  ctx.scope.push(names);
+  if (stmt.condition) st.wrapTest(stmt.condition, ctx, st.lineOf(stmt.condition.getStart(st.sf)));
+  if (stmt.incrementor) {
+    const inc = stmt.incrementor;
+    st.edits.push({ pos: inc.getStart(st.sf), text: `(${st.at(ctx, inc.getStart(st.sf), inc.end, -1, false)}, ` });
+    st.rewriteNews(inc);
+    st.edits.push({ pos: inc.end, text: ")" });
+  }
+  visitStatement(st, stmt.statement, ctx, false);
+  ctx.scope.pop();
+  if (wrap) st.edits.push({ pos: stmt.end, text: " }" });
+}
+
+function visitStatement(st: TransformState, stmt: ts.Statement, ctx: Ctx, inBlock: boolean): void {
+  const start = stmt.getStart(st.sf);
+  const line = st.lineOf(start);
+  if (UNSUPPORTED.includes(stmt.kind)) {
+    throw new Error(`transform: ${ts.SyntaxKind[stmt.kind]} on line ${line + 1} is not in spike 1`);
+  }
+  if (ts.isBlock(stmt)) return visitBlock(st, stmt, ctx);
+  if (ts.isFunctionDeclaration(stmt)) return visitFunction(st, stmt);
+  if (ts.isIfStatement(stmt)) {
+    st.wrapTest(stmt.expression, ctx, line);
+    visitStatement(st, stmt.thenStatement, ctx, false);
+    if (stmt.elseStatement) visitStatement(st, stmt.elseStatement, ctx, false);
+    return;
+  }
+  if (ts.isWhileStatement(stmt) || ts.isDoStatement(stmt)) {
+    st.wrapTest(stmt.expression, ctx, st.lineOf(stmt.expression.getStart(st.sf)));
+    visitStatement(st, stmt.statement, ctx, false);
+    return;
+  }
+  if (ts.isForOfStatement(stmt)) return visitForOf(st, stmt, ctx, line);
+  if (ts.isForStatement(stmt)) return visitFor(st, stmt, ctx, start, line, inBlock);
+  // a simple statement
+  const marker = st.at(ctx, start, stmt.end, line, true) + "; ";
+  st.edits.push({ pos: start, text: inBlock ? marker : "{ " + marker });
+  markTransfers(st, stmt, ctx);
+  if (ts.isVariableStatement(stmt)) makeDecls(st, stmt.declarationList);
+  st.rewriteNews(stmt);
+  if (!inBlock) st.edits.push({ pos: stmt.end, text: " }" });
+  if (ts.isVariableStatement(stmt)) ctx.scope[ctx.scope.length - 1].push(...declared(stmt.declarationList));
 }

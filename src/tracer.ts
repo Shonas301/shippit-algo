@@ -477,7 +477,7 @@ export class Tracer {
     const c = this.cur;
     if (!c) return;
     this.settle(c);
-    this.fuse(c.step.ops);
+    fuseSwaps(c.step.ops);
     this.evalAnnos(c.step.span);
     this.cur = null;
     const s = c.step;
@@ -551,77 +551,13 @@ export class Tracer {
 
   // a Map or a Set, followed key by key. a set member maps to true
   private keyed(name: StructId, target: Keyed): object {
-    const at = (k: unknown): Loc => {
-      if (typeof k !== "string" && !(typeof k === "number" && Number.isFinite(k))) {
-        throw new Error(`tracer: keyed ${name} takes string or number keys, got ${typeof k} ${String(k)}`);
-      }
-      return { s: name, k };
-    };
-    const put = (k: unknown, v: Val): void => {
-      const loc = at(k);
-      this.write(loc);
-      this.setIfChanged(loc, v);
-    };
-    const map = target instanceof Map ? target : null;
-    const set = target instanceof Set ? target : null;
-    for (const k of target.keys()) at(k); // a bad key throws before anything is made
-    this.emit({ o: "new", s: name, shape: "keyed" });
-    for (const [k, v] of target.entries()) put(k, map ? this.encode(v) : true);
-
-    const read = (k: unknown): void => this.read(at(k));
-    // an iteration reads each key as it yields it
-    function* walk<T>(it: Iterable<T>, keyOf: (x: T) => unknown): Generator<T, undefined, undefined> {
-      for (const x of it) {
-        read(keyOf(x));
-        yield x;
-      }
-      return undefined;
-    }
-    const entries = (): Generator<[unknown, unknown], undefined, undefined> => walk(target.entries(), (e) => e[0]);
-    const api: Record<string | symbol, unknown> = {
-      has: (k: unknown) => (this.read(at(k)), target.has(k)),
-      delete: (k: unknown) => {
-        const loc = at(k);
-        if (!target.has(k)) return false;
-        const was = this.store.get(loc);
-        target.delete(k);
-        this.write(loc);
-        this.emit({ o: "set", at: loc, ...(was !== undefined && { was }) });
-        return true;
-      },
-      clear: () => {
-        throw new Error(`tracer: clear on keyed ${name} is not built`);
-      },
-      keys: () => walk(target.keys(), (k) => k),
-      entries,
-      forEach: (fn: (v: unknown, k: unknown, self: object) => void, thisArg?: unknown) => {
-        for (const [k, v] of entries()) fn.call(thisArg, v, k, proxy);
-      },
-    };
-    if (map) {
-      api.get = (k: unknown) => (this.read(at(k)), map.get(k));
-      // at(k) first: a bad key throws before the map changes
-      api.set = (k: unknown, v: unknown) => (at(k), map.set(k, v), put(k, this.encode(v)), proxy);
-      api.values = () => (function* () {
-        for (const [, v] of entries()) yield v;
-      })();
-      api[Symbol.iterator] = entries;
-    } else if (set) {
-      api.add = (k: unknown) => (at(k), set.add(k), put(k, true), proxy);
-      api.values = api.keys;
-      api[Symbol.iterator] = api.keys;
-    }
-    const proxy: object = new Proxy(target, {
-      get: (t, p) => {
-        if (p === "size") return t.size;
-        if (Object.hasOwn(api, p)) return api[p];
-        const v: unknown = Reflect.get(t, p, t);
-        // a method not followed here would change or read the real structure behind the mirror's back
-        if (typeof v === "function" && p !== "constructor") {
-          throw new Error(`tracer: ${String(p)} on keyed ${name} is not built`);
-        }
-        return v;
-      },
+    const proxy = makeKeyedProxy(name, target, {
+      store: this.store,
+      read: (loc) => this.read(loc),
+      write: (loc) => this.write(loc),
+      emit: (op) => this.emit(op),
+      setIfChanged: (loc, v) => this.setIfChanged(loc, v),
+      encode: (v) => this.encode(v),
     });
     this.keyeds.set(name, target);
     this.locs.set(target, { s: name });
@@ -731,41 +667,6 @@ export class Tracer {
     }
   }
 
-  // an exchange of two slots, read as one swap. two spellings: a move then the displaced item set back from
-  // the queue (the destructuring swap), or lift to a local, move, and the local put down (through a temp)
-  private fuse(ops: Op[]): void {
-    const clear = (lo: number, hi: number, ...ls: Loc[]): boolean =>
-      !ops.slice(lo + 1, hi).some((o) => ls.some((l) => touches(o, l)));
-    const order = (x: Loc, y: Loc): [Loc, Loc] =>
-      (x.s === y.s ? (x.k as number) <= (y.k as number) : x.s < y.s) ? [x, y] : [y, x];
-    for (let m = 0; m < ops.length; m++) {
-      const mv = ops[m];
-      if (mv.o !== "move" || !mv.echo) continue;
-      if (mv.was) {
-        const n = ops.findIndex(
-          (o, x) => x > m && o.o === "set" && o.item?.id === mv.was?.id && o.prev?.id === mv.echo?.id && sameLoc(o.at, mv.from),
-        );
-        if (n < 0 || !clear(m, n, mv.from, mv.to)) continue;
-        const [a, b] = order(mv.from, mv.to);
-        ops.splice(n, 1);
-        ops[m] = { o: "swap", a, b };
-        continue;
-      }
-      // mv is a lift: slot A → local
-      const n = ops.findIndex((o, x) => x > m && o.o === "move" && sameLoc(o.to, mv.from) && o.was?.id === mv.echo?.id && !!o.echo);
-      const fill = ops[n];
-      if (n < 0 || fill.o !== "move") continue;
-      const q = ops.findIndex(
-        (o, x) => x > n && o.o === "move" && sameLoc(o.from, mv.to) && sameLoc(o.to, fill.from) && o.was?.id === fill.echo?.id,
-      );
-      if (q < 0 || !clear(m, n, mv.from, fill.from, mv.to) || !clear(n, q, mv.from, fill.from, mv.to)) continue;
-      const [a, b] = order(mv.from, fill.from);
-      ops.splice(q, 1);
-      ops.splice(n, 1);
-      ops[m] = { o: "swap", a, b };
-    }
-  }
-
   // only the closing step's own span. an exit step closes after its span is popped, so it evaluates none
   private evalAnnos(span: number): void {
     const live = this.top();
@@ -822,5 +723,131 @@ export class Tracer {
       live.slots.set(def.name, key(at));
       this.setIfChanged(anno, { $item: st.items[k].id });
     }
+  }
+}
+
+// ---- standalone helpers
+
+type KeyedHooks = {
+  store: Store;
+  read: (loc: Loc) => void;
+  write: (loc: Loc) => void;
+  emit: (op: Op) => void;
+  setIfChanged: (loc: Loc, v: Val) => void;
+  encode: (v: unknown) => Val;
+};
+
+/** Wraps a `Map` or `Set` in a proxy that mirrors every read/write/iteration into a `keyed` struct. */
+function makeKeyedProxy(name: StructId, target: Keyed, hooks: KeyedHooks): object {
+  const at = (k: unknown): Loc => {
+    if (typeof k !== "string" && !(typeof k === "number" && Number.isFinite(k))) {
+      throw new Error(`tracer: keyed ${name} takes string or number keys, got ${typeof k} ${String(k)}`);
+    }
+    return { s: name, k };
+  };
+  const put = (k: unknown, v: Val): void => {
+    const loc = at(k);
+    hooks.write(loc);
+    hooks.setIfChanged(loc, v);
+  };
+  const map = target instanceof Map ? target : null;
+  const set = target instanceof Set ? target : null;
+  for (const k of target.keys()) at(k); // a bad key throws before anything is made
+  hooks.emit({ o: "new", s: name, shape: "keyed" });
+  for (const [k, v] of target.entries()) put(k, map ? hooks.encode(v) : true);
+
+  const read = (k: unknown): void => hooks.read(at(k));
+  // an iteration reads each key as it yields it
+  function* walk<T>(it: Iterable<T>, keyOf: (x: T) => unknown): Generator<T, undefined, undefined> {
+    for (const x of it) {
+      read(keyOf(x));
+      yield x;
+    }
+    return undefined;
+  }
+  const entries = (): Generator<[unknown, unknown], undefined, undefined> => walk(target.entries(), (e) => e[0]);
+  const api: Record<string | symbol, unknown> = {
+    has: (k: unknown) => (hooks.read(at(k)), target.has(k)),
+    delete: (k: unknown) => {
+      const loc = at(k);
+      if (!target.has(k)) return false;
+      const was = hooks.store.get(loc);
+      target.delete(k);
+      hooks.write(loc);
+      hooks.emit({ o: "set", at: loc, ...(was !== undefined && { was }) });
+      return true;
+    },
+    clear: () => {
+      throw new Error(`tracer: clear on keyed ${name} is not built`);
+    },
+    keys: () => walk(target.keys(), (k) => k),
+    entries,
+    forEach: (fn: (v: unknown, k: unknown, self: object) => void, thisArg?: unknown) => {
+      for (const [k, v] of entries()) fn.call(thisArg, v, k, proxy);
+    },
+  };
+  if (map) {
+    api.get = (k: unknown) => (hooks.read(at(k)), map.get(k));
+    // at(k) first: a bad key throws before the map changes
+    api.set = (k: unknown, v: unknown) => (at(k), map.set(k, v), put(k, hooks.encode(v)), proxy);
+    api.values = () => (function* () {
+      for (const [, v] of entries()) yield v;
+    })();
+    api[Symbol.iterator] = entries;
+  } else if (set) {
+    api.add = (k: unknown) => (at(k), set.add(k), put(k, true), proxy);
+    api.values = api.keys;
+    api[Symbol.iterator] = api.keys;
+  }
+  const proxy: object = new Proxy(target, {
+    get: (t, p) => {
+      if (p === "size") return t.size;
+      if (Object.hasOwn(api, p)) return api[p];
+      const v: unknown = Reflect.get(t, p, t);
+      // a method not followed here would change or read the real structure behind the mirror's back
+      if (typeof v === "function" && p !== "constructor") {
+        throw new Error(`tracer: ${String(p)} on keyed ${name} is not built`);
+      }
+      return v;
+    },
+  });
+  return proxy;
+}
+
+/**
+ * Collapses two-slot exchanges in `ops` into a single reversible `swap` op.
+ * Handles both destructuring swaps (`move` followed by `set` from queue) and
+ * temp-variable swaps (lift to local, `move`, put down from local).
+ */
+function fuseSwaps(ops: Op[]): void {
+  const clear = (lo: number, hi: number, ...ls: Loc[]): boolean =>
+    !ops.slice(lo + 1, hi).some((o) => ls.some((l) => touches(o, l)));
+  const order = (x: Loc, y: Loc): [Loc, Loc] =>
+    (x.s === y.s ? (x.k as number) <= (y.k as number) : x.s < y.s) ? [x, y] : [y, x];
+  for (let m = 0; m < ops.length; m++) {
+    const mv = ops[m];
+    if (mv.o !== "move" || !mv.echo) continue;
+    if (mv.was) {
+      const n = ops.findIndex(
+        (o, x) => x > m && o.o === "set" && o.item?.id === mv.was?.id && o.prev?.id === mv.echo?.id && sameLoc(o.at, mv.from),
+      );
+      if (n < 0 || !clear(m, n, mv.from, mv.to)) continue;
+      const [a, b] = order(mv.from, mv.to);
+      ops.splice(n, 1);
+      ops[m] = { o: "swap", a, b };
+      continue;
+    }
+    // mv is a lift: slot A → local
+    const n = ops.findIndex((o, x) => x > m && o.o === "move" && sameLoc(o.to, mv.from) && o.was?.id === mv.echo?.id && !!o.echo);
+    const fill = ops[n];
+    if (n < 0 || fill.o !== "move") continue;
+    const q = ops.findIndex(
+      (o, x) => x > n && o.o === "move" && sameLoc(o.from, mv.to) && sameLoc(o.to, fill.from) && o.was?.id === fill.echo?.id,
+    );
+    if (q < 0 || !clear(m, n, mv.from, fill.from, mv.to) || !clear(n, q, mv.from, fill.from, mv.to)) continue;
+    const [a, b] = order(mv.from, fill.from);
+    ops.splice(q, 1);
+    ops.splice(n, 1);
+    ops[m] = { o: "swap", a, b };
   }
 }

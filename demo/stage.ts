@@ -1,6 +1,6 @@
 import type { Val } from "../src/contract";
 import type { GraphView, VState } from "./graph-scene";
-import type { Row, Scene, Tree } from "./scene";
+import { sizeOf, type Row, type Scene, type Tree } from "./scene";
 
 /**
  * Keyed SVG renderer for the visualizer stage.
@@ -128,11 +128,7 @@ export class Stage {
       const ny = (b.x - a.x) / len;
       text(this.deco, (a.x + b.x) / 2 - nx * 11, (a.y + b.y) / 2 - ny * 11 + 4, e.label, `glen${e.read ? " live" : e.tree ? "" : " dimtext"}`);
     }
-    for (const [id, p] of this.gedges) {
-      if (keepE.has(id)) continue;
-      p.remove();
-      this.gedges.delete(id);
-    }
+    this.prune(this.gedges, keepE);
 
     const keepV = new Set<string>();
     for (const v of g.vertices) {
@@ -154,11 +150,7 @@ export class Stage {
       n.setAttribute("class", `vertex ${v.state}${v.read ? " read" : ""}${v.written ? " written" : ""}`);
       n.setAttribute("transform", `translate(${p.x} ${p.y})`);
     }
-    for (const [id, n] of this.gverts) {
-      if (keepV.has(id)) continue;
-      n.remove();
-      this.gverts.delete(id);
-    }
+    this.prune(this.gverts, keepV);
 
     // the legend: each word beside a small vertex in that state
     let lx = GPAD;
@@ -190,7 +182,7 @@ export class Stage {
     const keep = new Set<string>();
     const lift = opts.lifts ? HB + 44 : 0;
     if (!sc.rows.length) {
-      this.prune(this.items, keep);
+      this.prune(this.items, keep, this.lastX);
       // under a graph, keep the room one row takes: the graph stays put when its queue appears
       return top ? top + 16 + REG + lift + HB + 72 : top;
     }
@@ -213,13 +205,8 @@ export class Stage {
       xs.set(r.s, x);
       return x;
     };
-    const sizeOf = (v: Val): number | null => {
-      if (typeof v === "number") return v;
-      const f = opts.size && typeof v === "object" && v !== null && "$rec" in v ? v.$rec[opts.size] : undefined;
-      return typeof f === "number" ? f : null;
-    };
     const height = (v: Val): number => {
-      const n = sizeOf(v);
+      const n = sizeOf(v, opts.size);
       if (n === null) return HB / 2;
       const span = opts.vmax - opts.vmin || 1;
       return 8 + ((n - opts.vmin) / span) * (HB - 8);
@@ -245,7 +232,28 @@ export class Stage {
       }
     }
 
-    // annotations
+    this.drawAnnotations(sc, { roots, rowX, baseOf, lineOf, slotW, x0, hb: HB, bw, height, keep });
+    this.prune(this.items, keep, this.lastX);
+    return baseOf(lines - 1) + 72;
+  }
+
+  /** Draws region brackets, lifted held items hovering over their origin slot, and role markers. */
+  private drawAnnotations(
+    sc: Scene,
+    ctx: {
+      roots: Row[];
+      rowX: (r: Row) => number;
+      baseOf: (line: number) => number;
+      lineOf: (r: Row) => number;
+      slotW: number;
+      x0: number;
+      hb: number;
+      bw: number;
+      height: (v: Val) => number;
+      keep: Set<string>;
+    },
+  ): void {
+    const { roots, rowX, baseOf, lineOf, slotW, x0, hb, bw, height, keep } = ctx;
     const regionsOn = new Map<string, number>();
     for (const rg of sc.regions) {
       const r = sc.rows.find((q) => q.s === rg.s);
@@ -253,7 +261,7 @@ export class Stage {
       const i = regionsOn.get(r.s) ?? 0;
       regionsOn.set(r.s, i + 1);
       const x = rowX(r);
-      const y = baseOf(lineOf(r)) - HB - 12 - i * 16;
+      const y = baseOf(lineOf(r)) - hb - 12 - i * 16;
       const a = x + rg.from * slotW + 2;
       const z = Math.max(a + 4, x + rg.to * slotW - 2);
       const cls = rg.live ? "line live" : "line";
@@ -266,12 +274,11 @@ export class Stage {
       const r = hd.over ? sc.rows.find((q) => q.s === hd.over?.s) : roots[0];
       const line = r ? lineOf(r) : 0;
       const cx = hd.over && r ? rowX(r) + hd.over.k * slotW + slotW / 2 : (this.lastX.get(hd.id) ?? x0 + slotW / 2);
-      const b = baseOf(line) - HB - REG + 4;
+      const b = baseOf(line) - hb - REG + 4;
       this.item(hd.id, hd.label, height(hd.v), bw, cx, b, { echo: false, read: false, written: true, held: true }, hd.name);
       keep.add(hd.id);
       lifted.set(hd.id, { x: cx, y: b });
     }
-
     for (const ro of sc.roles) {
       const cls = `lbl${ro.live ? " live" : ""}`;
       if (ro.held) {
@@ -287,9 +294,6 @@ export class Stage {
       el("path", { d: `M ${cx - 6} ${b + 38} H ${cx + 6} M ${cx} ${b + 38} V ${b + 34}`, class: ro.live ? "line live" : "line" }, this.deco);
       text(this.deco, cx, b + 64, ro.name, cls);
     }
-
-    this.prune(this.items, keep);
-    return baseOf(lines - 1) + 72;
   }
 
   private item(
@@ -332,13 +336,12 @@ export class Stage {
     this.lastX.set(id, cx);
   }
 
-  private prune<E extends Element>(m: Map<string, E>, keep: Set<string>): void {
+  private prune<E extends Element>(m: Map<string, E>, keep: Set<string>, aux?: Map<string, unknown>): void {
     for (const [id, e] of m) {
       if (keep.has(id)) continue;
       e.remove();
       m.delete(id);
-      this.lastX.delete(id);
-      this.pos.delete(id);
+      aux?.delete(id);
     }
   }
 
@@ -384,7 +387,7 @@ export class Stage {
       g.classList.toggle("detached", n.detached);
       if (!this.pos.has(n.id)) this.pos.set(n.id, target.get(n.id) as Pt);
     }
-    this.prune(this.nodes, keepN);
+    this.prune(this.nodes, keepN, this.pos);
 
     const keepE = new Set<string>();
     for (const e of tree.edges) {
@@ -400,11 +403,7 @@ export class Stage {
       if (tree.nodes.find((n) => n.id === e.from)?.detached) p.setAttribute("stroke-dasharray", "4 3");
       else p.removeAttribute("stroke-dasharray");
     }
-    for (const [k, p] of this.edges) {
-      if (keepE.has(k)) continue;
-      p.remove();
-      this.edges.delete(k);
-    }
+    this.prune(this.edges, keepE);
     this.tween(target);
     return top + (tree.depth + 1) * ROW_H + 30;
   }

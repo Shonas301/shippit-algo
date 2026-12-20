@@ -1,10 +1,10 @@
 import { builds } from "virtual:builds";
-import type { Trace, Val } from "../src/contract";
+import type { Trace } from "../src/contract";
 import { Player } from "../src/player";
 import { Session } from "../src/runtime";
 import type { Lens } from "./graph-scene";
 import { TEACHING } from "./graphs";
-import { bookkeeping, caption, codeMarks, nextStop, prevStop, scene, stops } from "./scene";
+import { bookkeeping, caption, codeMarks, nextStop, prevStop, scene, sizeOf, stops } from "./scene";
 import { Stage } from "./stage";
 
 /**
@@ -134,6 +134,19 @@ function blank(session: Session): Trace {
   };
 }
 
+/** Computes bar-height bounds `[vmin, vmax]` across initial items and items inserted during the trace. */
+function valueBounds(trace: Trace, sizeField?: string): { vmin: number; vmax: number } {
+  const numOf = (v: Parameters<typeof sizeOf>[0]): number[] => {
+    const n = sizeOf(v, sizeField);
+    return n === null ? [] : [n];
+  };
+  const nums = [
+    ...Object.values(trace.init).flatMap((st) => (st.shape === "seq" ? st.items.flatMap((i) => numOf(i.v)) : [])),
+    ...trace.steps.flatMap((s) => s.ops.flatMap((o) => (o.o === "ins" ? numOf(o.item.v) : []))),
+  ];
+  return { vmin: Math.min(0, ...nums), vmax: Math.max(1, ...nums) };
+}
+
 /** Loads a trace into a new {@link Player}, computes stop points and bar scale bounds, and renders step 0. */
 function load(trace: Trace): void {
   state.trace = trace;
@@ -141,19 +154,9 @@ function load(trace: Trace): void {
   state.stops = stops(trace, state.every);
   const skip = bookkeeping(trace);
   state.lifts = trace.steps.some((s) => s.ops.some((o) => o.o === "move" && skip.has(o.to.s)));
-  // bar sizes: a number, or a record's size field. items pushed later count too
-  const size = ALGOS[state.algo].lens?.size;
-  const sizeOf = (v: Val): number[] => {
-    if (typeof v === "number") return [v];
-    const f = size && typeof v === "object" && v !== null && "$rec" in v ? v.$rec[size] : undefined;
-    return typeof f === "number" ? [f] : [];
-  };
-  const nums = [
-    ...Object.values(trace.init).flatMap((st) => (st.shape === "seq" ? st.items.flatMap((i) => sizeOf(i.v)) : [])),
-    ...trace.steps.flatMap((s) => s.ops.flatMap((o) => (o.o === "ins" ? sizeOf(o.item.v) : []))),
-  ];
-  state.vmin = Math.min(0, ...nums);
-  state.vmax = Math.max(1, ...nums);
+  const bounds = valueBounds(trace, ALGOS[state.algo].lens?.size);
+  state.vmin = bounds.vmin;
+  state.vmax = bounds.vmax;
   ui.scrub.max = String(trace.steps.length);
   render();
 }

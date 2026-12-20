@@ -149,6 +149,13 @@ export function caption(trace: Trace, step: Step | null): { text: string; result
 
 const locKey = (l: Loc): string => `${l.s}|${l.k ?? ""}`;
 
+/** Returns the numeric magnitude used for a bar's height: the number itself, or `v.$rec[sizeField]`. */
+export function sizeOf(v: Val, sizeField?: string): number | null {
+  if (typeof v === "number") return v;
+  const f = sizeField && isRec(v) ? v.$rec[sizeField] : undefined;
+  return typeof f === "number" ? f : null;
+}
+
 /** Builds the complete drawable {@link Scene} for a snapshot and optional current step / graph lens. */
 export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Lens): Scene {
   const reads = new Set((step?.reads ?? []).map(locKey));
@@ -158,15 +165,25 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
   // live frames are a chain, so creation order is stack order
   const live: SpanInst[] = trace.spans.filter((sp) => snap[sp.frame]?.shape === "vars");
   const top = live[live.length - 1];
-  const vars = (s: StructId): Extract<Struct, { shape: "vars" }> | null => {
-    const st = own(snap, s);
-    return st?.shape === "vars" ? st : null;
-  };
 
-  // ---- seq rows
+  const rows = buildRows(snap, live, reads, writes);
+  const held = buildHeld(snap, live);
+  const { roles, regions } = buildAnnotations(snap, live, top);
+  const tree = buildTree(snap, top, reads, writes, fieldWrites);
+  const stack = buildStack(snap, trace, live, top);
+  const graph = lens ? graphView(snap, live, step, lens) : null;
+  return { rows, held, roles, regions, tree, graph, stack };
+}
+
+function varsOf(snap: Snapshot, s: StructId): Extract<Struct, { shape: "vars" }> | null {
+  const st = own(snap, s);
+  return st?.shape === "vars" ? st : null;
+}
+
+function buildRows(snap: Snapshot, live: SpanInst[], reads: Set<string>, writes: Set<string>): Row[] {
   const names = new Map<StructId, string[]>();
   for (const sp of live) {
-    for (const [name, v] of Object.entries(vars(sp.frame)?.vals ?? {})) {
+    for (const [name, v] of Object.entries(varsOf(snap, sp.frame)?.vals ?? {})) {
       if (!isRef(v) || v.$ref.k !== undefined) continue;
       const got = names.get(v.$ref.s) ?? [];
       if (!got.includes(name)) got.push(name);
@@ -203,10 +220,13 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
   };
   for (const r of rows) r.depth = depthOf(r);
   rows.sort((x, y) => x.depth - y.depth || x.origin - y.origin || num(x.s) - num(y.s));
+  return rows;
+}
 
-  // ---- held items, over the slot each left
-  const held: Held[] = live.flatMap((sp) =>
-    Object.entries(vars(sp.frame)?.held ?? {}).map(([name, it]) => ({
+// held items hover over the slot each left, if that seq is still in the snapshot
+function buildHeld(snap: Snapshot, live: SpanInst[]): Held[] {
+  return live.flatMap((sp) =>
+    Object.entries(varsOf(snap, sp.frame)?.held ?? {}).map(([name, it]) => ({
       id: it.id,
       v: it.v,
       label: valText(it.v),
@@ -215,8 +235,10 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
       over: own(snap, it.from.s)?.shape === "seq" ? { s: it.from.s, k: it.from.k as number } : null,
     })),
   );
+}
 
-  // ---- annotations. one per name, the deepest frame's wins. a role's item not in the snapshot drops the role
+// one annotation per name, deepest frame wins. a role whose item vanished is dropped
+function buildAnnotations(snap: Snapshot, live: SpanInst[], top: SpanInst | undefined): { roles: Role[]; regions: Region[] } {
   const where = (id: string): { s: StructId; k: number | string; held: boolean } | null => {
     for (const [s, st] of Object.entries(snap)) {
       if (st.shape !== "seq") continue;
@@ -224,7 +246,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
       if (k >= 0) return { s, k, held: false };
     }
     for (const sp of live) {
-      const name = Object.entries(vars(sp.frame)?.held ?? {}).find(([, it]) => it.id === id)?.[0];
+      const name = Object.entries(varsOf(snap, sp.frame)?.held ?? {}).find(([, it]) => it.id === id)?.[0];
       if (name !== undefined) return { s: sp.frame, k: name, held: true };
     }
     return null;
@@ -232,7 +254,7 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
   const roles = new Map<string, Role>();
   const regions = new Map<string, Region>();
   for (const sp of live) {
-    const an = vars(`anno:${sp.id}`);
+    const an = varsOf(snap, `anno:${sp.id}`);
     if (!an) continue;
     const isTop = sp === top;
     for (const [name, v] of Object.entries(an.vals)) {
@@ -249,27 +271,29 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
       }
     }
   }
+  return { roles: [...roles.values()], regions: [...regions.values()] };
+}
 
-  // ---- tree
-  let tree: Tree | null = null;
+function buildTree(
+  snap: Snapshot,
+  top: SpanInst | undefined,
+  reads: Set<string>,
+  writes: Set<string>,
+  fieldWrites: Set<string>,
+): Tree | null {
   for (const [s, st] of Object.entries(snap)) {
     if (st.shape !== "nodes") continue;
-    tree = layoutTree(s, st, {
-      reads,
-      fieldWrites,
-      writes,
-      tags: [
-        ...Object.entries(top ? (vars(top.frame)?.vals ?? {}) : {}).flatMap(([n, v]) =>
-          isRef(v) && v.$ref.s === s && typeof v.$ref.k === "string" ? [[v.$ref.k, n] as const] : [],
-        ),
-      ],
-    });
-    break;
+    const tags = Object.entries(top ? (varsOf(snap, top.frame)?.vals ?? {}) : {}).flatMap(([n, v]) =>
+      isRef(v) && v.$ref.s === s && typeof v.$ref.k === "string" ? [[v.$ref.k, n] as const] : [],
+    );
+    return layoutTree(s, st, { reads, fieldWrites, writes, tags });
   }
+  return null;
+}
 
-  // ---- call stack
-  const stack: Frame[] = live.map((sp) => {
-    const fr = vars(sp.frame);
+function buildStack(snap: Snapshot, trace: Trace, live: SpanInst[], top: SpanInst | undefined): Frame[] {
+  return live.map((sp) => {
+    const fr = varsOf(snap, sp.frame);
     const hold = fr?.held ?? {};
     return {
       id: sp.id,
@@ -279,9 +303,6 @@ export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Le
       locals: Object.entries(fr?.vals ?? {}).map(([name, v]) => ({ name, text: valText(v), held: Object.hasOwn(hold, name) })),
     };
   });
-
-  const graph = lens ? graphView(snap, live, step, lens) : null;
-  return { rows, held, roles: [...roles.values()], regions: [...regions.values()], tree, graph, stack };
 }
 
 type TreeCtx = {
