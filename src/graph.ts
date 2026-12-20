@@ -9,6 +9,7 @@ export type GraphData = { directed?: boolean; vertices: Record<string, Record<st
 export type Arc = { id: string; to: string; [field: string]: Scalar };
 export type GraphStruct = Extract<Struct, { shape: "graph" }>;
 
+/** Builds a `graph` store struct from raw {@link GraphData}, validating vertex endpoints and id uniqueness. */
 export function graphStruct(data: GraphData): GraphStruct {
   const verts: Record<string, Fields> = {};
   for (const [id, f] of Object.entries(data.vertices)) setOwn(verts, id, { ...f });
@@ -27,6 +28,7 @@ export function graphStruct(data: GraphData): GraphStruct {
   return { shape: "graph", ...(data.directed && { directed: true as const }), verts, edges };
 }
 
+/** Builds an adjacency list map from a {@link GraphStruct}. Undirected graphs emit both directions. */
 export function adjacency(st: GraphStruct): Map<string, Arc[]> {
   const adj = new Map<string, Arc[]>(Object.keys(st.verts).map((v) => [v, []]));
   for (const [id, e] of Object.entries(st.edges)) {
@@ -43,6 +45,7 @@ export function arcsOf(adj: Map<string, Arc[]>, u: string): Arc[] {
   return out;
 }
 
+/** Returns an untracked graph reader with the same `out(u)` interface used by instrumented runs. */
 export function plainGraph(data: GraphData): { out(u: string): Iterable<Arc> } {
   const adj = adjacency(graphStruct(data));
   return { out: (u) => arcsOf(adj, u) };

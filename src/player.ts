@@ -1,7 +1,10 @@
 import type { Trace } from "./contract";
 import { Store } from "./store";
 
-// replays a trace over its own store. never calls the algorithm
+/**
+ * Replays a recorded {@link Trace} forward and backward over its own isolated
+ * {@link Store}, without ever calling or re-executing the algorithm.
+ */
 export class Player {
   readonly store: Store;
   pos = 0;
@@ -10,6 +13,7 @@ export class Player {
     this.store = Store.from(trace.init);
   }
 
+  /** Applies the step at `pos` and advances by one. Returns `false` at the end. */
   next(): boolean {
     const step = this.trace.steps[this.pos];
     if (!step) return false;
@@ -18,6 +22,7 @@ export class Player {
     return true;
   }
 
+  /** Undoes the previous step in reverse op order and moves back by one. Returns `false` at step 0. */
   prev(): boolean {
     if (this.pos === 0) return false;
     this.pos--;
@@ -26,7 +31,7 @@ export class Player {
     return true;
   }
 
-  // to step n, clamped to [0, steps.length]
+  /** Seeks to step `n`, clamped to `[0, trace.steps.length]`. */
   seek(n: number): void {
     const to = Math.max(0, Math.min(Math.trunc(n), this.trace.steps.length));
     while (this.pos < to) this.next();

@@ -3,6 +3,25 @@ import type { Item, Loc, Op, Snapshot, SpanDef, SpanInst, Step, StructId, Val } 
 import { adjacency, arcsOf, graphStruct, type Arc, type GraphData, type GraphStruct } from "./graph";
 import { Store, type Plain } from "./store";
 
+/**
+ * Runtime tracer driven by the instrumented code emitted by `transform`.
+ *
+ * Maintains two synchronized views of every tracked structure:
+ * - the real JS objects/proxies the algorithm executes against, and
+ * - a reversible {@link Store} mirror updated via {@link Op}s on each step.
+ *
+ * Key mechanisms:
+ * - **Step lifecycle**: `at()` / `enter()` / `exit()` close the previous step
+ *   (settling node field writes, fusing swaps, evaluating annotations) before
+ *   opening the next.
+ * - **Transfer tokens**: `xe` / `xv` / `xn` / `xt` / `bind` track item identity
+ *   through pure reads and assignments so moves leave echoes instead of duplicates.
+ * - **Lift-on-overwrite**: overwriting a `seq` slot whose item is still held in
+ *   a local lifts that item into the frame's `held` map before replacing the slot.
+ * - **Swap fusion**: recognizes destructuring and temp-variable exchanges and
+ *   collapses their move/set sequences into a single reversible `swap` op.
+ */
+
 // a role's get names a slot; the anno holds the item that was there when the slot last changed.
 // needs: locals get names that are declared below it. get isn't called until the frame has them
 export type AnnoDef = { name: string; kind: "role" | "region"; get: () => Val | undefined; needs?: string[] };
@@ -64,6 +83,7 @@ export class Tracer {
 
   // ---- structures
 
+  /** Registers an input array as a tracked `seq` structure and returns its proxy. */
   seq<T>(name: string, values: T[]): T[] {
     this.free(name);
     const target = values.slice();
@@ -117,6 +137,7 @@ export class Tracer {
     return g;
   }
 
+  /** Instantiates a tracked node class inside the `nodes` structure and returns its proxy. */
   new(cls: Ctor, args: unknown[]): object {
     const target = new (cls as unknown as new (...a: unknown[]) => Record<string, unknown>)(...args);
     if (!this.store.has("nodes")) this.emit({ o: "new", s: "nodes", shape: "nodes" });
@@ -143,6 +164,7 @@ export class Tracer {
 
   // ---- what the instrumented module calls
 
+  /** Opens a call or action span, creating its `frame<n>` vars structure and recording args. */
   enter(def: number, params: Record<string, unknown>): void {
     this.tick++;
     const parent = this.top();
@@ -162,6 +184,7 @@ export class Tracer {
     }
   }
 
+  /** Registers `@role` and `@region` annotation thunks for the current span. */
   anno(defs: AnnoDef[]): void {
     const live = this.need();
     live.annos = defs;
@@ -169,6 +192,7 @@ export class Tracer {
     this.emit({ o: "new", s: live.anno, shape: "vars" });
   }
 
+  /** Marks entry to a source range, diffing locals into the frame and optionally folding or captioning the step. */
   at(range: number, locals: Record<string, unknown>, fold = false, note?: () => string): void {
     this.need().pending.length = 0;
     this.tick++;
@@ -179,6 +203,7 @@ export class Tracer {
     if (note && this.cur) this.cur.step.note = this.quiet(note);
   }
 
+  /** Marks the current step as a boolean `test` and returns `v` unchanged. */
   test<T>(_at: void, v: T): T {
     if (this.cur) {
       this.cur.step.kind = "test";
@@ -187,6 +212,7 @@ export class Tracer {
     return v;
   }
 
+  /** Closes the current span, dropping its annotation struct, frame, held homes, and owned slices. */
   exit(def: number): void {
     this.tick++;
     this.close();
@@ -310,6 +336,7 @@ export class Tracer {
 
   // ---- one action
 
+  /** Prepares the tracer to record a new `@action` and returns the initial snapshot. */
   begin(): Snapshot {
     if (this.stack.length) throw new Error("tracer: begin inside a running action");
     this.steps = [];
@@ -319,6 +346,7 @@ export class Tracer {
     return this.store.snapshot();
   }
 
+  /** Flushes the final open step at the end of an `@action`. */
   finish(): void {
     this.tick++;
     this.close();
@@ -326,6 +354,7 @@ export class Tracer {
 
   // ---- the real structures, walked without the mirror
 
+  /** Reads the live JS structures directly (bypassing the mirror store) for conformance auditing. */
   real(): Plain {
     const out: Plain = {};
     for (const [s, t] of this.seqs) setOwn(out, s, t.map((v) => this.encode(v)));
@@ -344,6 +373,7 @@ export class Tracer {
     return out;
   }
 
+  /** Encodes a runtime JS value into a trace {@link Val}, cutting cyclic plain records to `$opaque`. */
   encode(v: unknown): Val {
     if (v === null || v === undefined) return null;
     if (typeof v === "number" || typeof v === "string" || typeof v === "boolean") return v;

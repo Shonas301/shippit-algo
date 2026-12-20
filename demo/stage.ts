@@ -2,9 +2,14 @@ import type { Val } from "../src/contract";
 import type { GraphView, VState } from "./graph-scene";
 import type { Row, Scene, Tree } from "./scene";
 
-// the svg stage. items, nodes and edges are keyed by id and kept across draws so moves animate:
-// bars by css transform transitions, the tree by a small tween so edges stay pinned to their nodes.
-// a graph sits at its data's own positions and does not move
+/**
+ * Keyed SVG renderer for the visualizer stage.
+ *
+ * Elements (bars, tree nodes/edges, graph vertices/edges) are keyed by id and
+ * retained across draws so moves animate smoothly: sequence bars use CSS
+ * `transform` transitions, tree nodes/edges run a short rAF tween so edges
+ * stay pinned to their endpoints, and graph vertices sit at fixed positions.
+ */
 
 const NS = "http://www.w3.org/2000/svg";
 const W = 680;
@@ -62,7 +67,7 @@ export class Stage {
     this.nodeLayer = el("g", {}, svg);
   }
 
-  // forget every keyed element: a new session's ids mean nothing to the old ones
+  /** Clears every keyed SVG element and cancels pending tweens (used when starting a new session). */
   reset(): void {
     cancelAnimationFrame(this.frame);
     for (const g of [this.deco, this.gedgeLayer, this.gvertLayer, this.itemLayer, this.edgeLayer, this.nodeLayer]) g.replaceChildren();
@@ -75,6 +80,7 @@ export class Stage {
     this.gedges.clear();
   }
 
+  /** Renders the graph (if present), sequence rows/annotations, and tree (if present), sizing the SVG viewBox. */
   draw(sc: Scene, opts: Opts): void {
     this.deco.replaceChildren();
     let h = sc.graph ? this.drawGraph(sc.graph) : this.clearGraph();
@@ -403,6 +409,7 @@ export class Stage {
     return top + (tree.depth + 1) * ROW_H + 30;
   }
 
+  /** Interpolates tree node positions with ease-in-out and re-routes right-angle edges each frame. */
   private tween(target: Map<string, Pt>): void {
     cancelAnimationFrame(this.frame);
     const from = new Map(this.pos);

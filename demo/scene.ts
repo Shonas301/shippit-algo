@@ -2,7 +2,11 @@ import { own } from "../src/bag";
 import type { Loc, Op, Snapshot, SpanInst, Step, Struct, StructId, Trace, Val } from "../src/contract";
 import { graphView, type GraphView, type Lens } from "./graph-scene";
 
-// pure: a store snapshot plus the current step, as something drawable. no dom here
+/**
+ * Pure view-model builder converting a store snapshot, trace metadata, and the
+ * current step into drawable {@link Scene} data. Contains no DOM access so it
+ * can be unit-tested directly.
+ */
 
 export type Slot = { k: number; id: string; v: Val; label: string; echo: boolean; read: boolean; written: boolean };
 // origin: the parent slot a slice was cut from, so the row can sit under it
@@ -46,6 +50,7 @@ const isItem = (v: Val | undefined): v is { $item: string } => typeof v === "obj
 const isRec = (v: Val | undefined): v is { $rec: Record<string, Val> } => typeof v === "object" && v !== null && "$rec" in v;
 const num = (id: string): number => Number(id.replace(/\D+/g, "")) || 0;
 
+/** Formats any trace {@link Val} into a compact human-readable label for the stage and call stack. */
 export function valText(v: Val | undefined): string {
   if (v === undefined) return "";
   if (v === null) return "null";
@@ -64,6 +69,7 @@ export function valText(v: Val | undefined): string {
 
 // ---- which structures are bookkeeping, and which steps change what the stage shows
 
+/** Returns the structure ids (`frame<n>` and `anno:<id>`) that represent internal call-stack bookkeeping. */
 export function bookkeeping(trace: Trace): Set<StructId> {
   return new Set(trace.spans.flatMap((sp) => [sp.frame, `anno:${sp.id}`]));
 }
@@ -143,6 +149,7 @@ export function caption(trace: Trace, step: Step | null): { text: string; result
 
 const locKey = (l: Loc): string => `${l.s}|${l.k ?? ""}`;
 
+/** Builds the complete drawable {@link Scene} for a snapshot and optional current step / graph lens. */
 export function scene(snap: Snapshot, trace: Trace, step: Step | null, lens?: Lens): Scene {
   const reads = new Set((step?.reads ?? []).map(locKey));
   const writes = new Set([...(step?.writes ?? []), ...(step?.ops ?? []).flatMap(opLocs)].map(locKey));
@@ -284,8 +291,12 @@ type TreeCtx = {
   tags: (readonly [string, string])[];
 };
 
-// x by in-order index, y by depth. a visited set keeps a mid-rotation shape (two parents, a cycle) finite;
-// whatever the roots don't reach goes in a detached area to the right
+/**
+ * Computes a deterministic tree layout from a `nodes` structure:
+ * `x` is in-order traversal index, `y` is depth. A `visited` set keeps
+ * mid-rotation cycles finite; nodes unreachable from roots are placed to the
+ * right of `split` in a detached column.
+ */
 export function layoutTree(s: StructId, st: Extract<Struct, { shape: "nodes" }>, ctx: TreeCtx): Tree {
   const els = st.els;
   const refTo = (v: Val | undefined): string | null =>

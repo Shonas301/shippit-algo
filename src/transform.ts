@@ -3,6 +3,19 @@ import ts from "typescript";
 import type { Build, Range, SpanDef } from "./contract";
 import { strip, template, type Directive } from "./directives";
 
+/**
+ * Build-time TypeScript AST transform that instruments algorithm source into
+ * self-contained traceable code without runtime `eval`.
+ *
+ * Pipeline:
+ * 1. Strip visualization directives into clean `display` source.
+ * 2. Parse with the TypeScript compiler API and classify `@action` / `@inline` functions.
+ * 3. Emit non-overlapping text edits that insert `$.enter` / `$.exit` spans,
+ *    `$.at` step markers, `$.test` / `$.each` wrappers, `$.new` / `$.make` tracking,
+ *    and transfer-token hooks (`$.xe`, `$.xv`, `$.xn`, `$.xt`, `$.bind`) for item identity.
+ * 4. Verify no directives were left dangling and return the {@link Build}.
+ */
+
 type Edit = { pos: number; end?: number; text: string };
 type Ctx = { fname: string; n: number; scope: string[][] };
 type Anno = Extract<Directive, { kind: "role" | "region" }>;
@@ -15,6 +28,7 @@ const UNSUPPORTED = [
   ts.SyntaxKind.WithStatement,
 ];
 
+/** Applies non-overlapping character-offset edits in ascending position order. */
 function applyEdits(text: string, edits: Edit[]): string {
   const sorted = edits.map((e, i) => ({ ...e, i })).sort((x, y) => x.pos - y.pos || x.i - y.i);
   let out = "";
@@ -27,6 +41,13 @@ function applyEdits(text: string, edits: Edit[]): string {
   return out + text.slice(cur);
 }
 
+/**
+ * Transforms raw algorithm TypeScript source into a {@link Build}.
+ *
+ * Pass `{ directives: false }` to disable presentation directives (`@step`,
+ * `@fold`, `@role`, `@region`) while keeping structural tracing (`@action`,
+ * `@inline`, and transfer-token marking) intact.
+ */
 export function transform(name: string, source: string, opts: { directives?: boolean } = {}): Build {
   const on = opts.directives ?? true;
   const { display, directives } = strip(source);
@@ -96,6 +117,7 @@ export function transform(name: string, source: string, opts: { directives?: boo
     return `$.at(${id}, ${localsOf(ctx)}${tail})`;
   };
 
+  // Wraps `new ClassName(...)` for classes declared in this module so the tracer assigns node ids.
   const rewriteNews = (node: ts.Node): void => {
     const visit = (n: ts.Node): void => {
       if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && classes.includes(n.expression.text)) {
@@ -113,6 +135,7 @@ export function transform(name: string, source: string, opts: { directives?: boo
     visit(node);
   };
 
+  // Wraps a branch/loop condition so its step records `kind: "test"` and the boolean result.
   const wrapTest = (expr: ts.Expression, ctx: Ctx, line: number): void => {
     const start = expr.getStart(sf);
     edits.push({ pos: start, text: `$.test(${at(ctx, start, expr.end, line, false)}, ` });

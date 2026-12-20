@@ -7,6 +7,12 @@ import { TEACHING } from "./graphs";
 import { bookkeeping, caption, codeMarks, nextStop, prevStop, scene, stops } from "./scene";
 import { Stage } from "./stage";
 
+/**
+ * Demo page entry point. Coordinates algorithm selection, session/trace
+ * lifecycle, playback controls, keyboard shortcuts, and rendering of the
+ * {@link Stage}, highlighted source panel, caption, and call stack.
+ */
+
 // lens: how the scene reads a graph and the structures beside it. bar: the tallest bar, if not 140
 type Algo = { file: string; kind: "seq" | "tree" | "graph"; lens?: Lens; bar?: number };
 const ALGOS: Record<string, Algo> = {
@@ -128,6 +134,7 @@ function blank(session: Session): Trace {
   };
 }
 
+/** Loads a trace into a new {@link Player}, computes stop points and bar scale bounds, and renders step 0. */
 function load(trace: Trace): void {
   state.trace = trace;
   state.player = new Player(trace);
@@ -299,7 +306,7 @@ function setEvery(every: boolean): void {
 
 const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// the source with its function tinted and the current range lit
+/** Renders the source with the active function tinted (`fn`) and current step range highlighted (`cur`). */
 function paintCode(text: string, fn: [number, number] | null, cur: [number, number] | null): void {
   const key = `${text.length}|${fn}|${cur}`;
   if (key === state.codeKey) return;

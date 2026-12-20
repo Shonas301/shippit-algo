@@ -1,8 +1,12 @@
 import { own } from "../src/bag";
 import type { Loc, Snapshot, SpanInst, Step, StructId, Val } from "../src/contract";
 
-// pure: a graph in the store plus the structures a lens attaches to it, as something drawable.
-// the look belongs to the scene: the algorithm never says which of its maps is a label
+/**
+ * Pure graph view-model builder. Projects a `graph` structure together with
+ * scene-supplied {@link Lens} overlays (`dist`, `prev`, `settled`) into
+ * drawable vertices and edges. The algorithm itself never knows how the scene
+ * labels or colors these maps.
+ */
 
 // which structures the view reads, by name. size: the record field that sets a queue bar's height.
 // label: the edge field written beside an edge, "w" if absent
@@ -24,7 +28,10 @@ export type GraphView = { s: StructId; vertices: Vertex[]; edges: GEdge[] };
 
 const scalar = (v: Val | undefined): string => (typeof v === "number" || typeof v === "string" ? String(v) : "");
 
-// live: the frames still open, outermost first
+/**
+ * Builds a {@link GraphView} from a snapshot, open frames (`live`, outermost first),
+ * the current step, and the scene's {@link Lens}. Returns `null` if `lens.graph` is absent.
+ */
 export function graphView(snap: Snapshot, live: SpanInst[], step: Step | null, lens: Lens): GraphView | null {
   const st = own(snap, lens.graph);
   if (st?.shape !== "graph") return null;

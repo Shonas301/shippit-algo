@@ -1,3 +1,12 @@
+/**
+ * Parses and strips visualization directives (`@action`, `@step`, `@fold`,
+ * `@inline`, `@role`, `@region`) from algorithm source text.
+ *
+ * Directives on their own line attach to the next non-blank display line;
+ * trailing directives attach to the line they sit on. All returned `line`
+ * values are 0-based indexes into the stripped `display` source.
+ */
+
 export type Directive =
   | { kind: "action"; line: number }
   | { kind: "step"; line: number; text: string }
@@ -41,9 +50,11 @@ function parse(name: string, rest: string, srcLine: number): Pending {
   throw new Error(`${where}: unknown directive`);
 }
 
-// removes every directive. a directive on its own line attaches to the next
-// non-blank display line; a trailing one to its own line. lines are 0-based
-// indexes into the display source
+/**
+ * Strips every directive from `source` and returns the clean `display` text
+ * alongside the parsed directive list with 0-based `display` line numbers.
+ * Throws if a directive has no following code line to attach to.
+ */
 export function strip(source: string): { display: string; directives: Directive[] } {
   const out: string[] = [];
   const directives: Directive[] = [];
@@ -76,7 +87,11 @@ export function strip(source: string): { display: string; directives: Directive[
   return { display: out.join("\n"), directives };
 }
 
-// "{a[j]} < pivot {pivot}?" → a template literal source
+/**
+ * Converts a `@step` caption template with `{expr}` holes into a JS template
+ * literal source string, escaping literal backticks, backslashes, and `${`.
+ * Example: `"{a[j]} < pivot {pivot}?"` -> ``"`${a[j]} < pivot ${pivot}?`"``.
+ */
 export function template(text: string): string {
   const parts = text.split(/\{([^}]*)\}/);
   const body = parts

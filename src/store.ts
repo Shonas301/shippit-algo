@@ -1,6 +1,13 @@
 import { own, setOwn } from "./bag";
 import type { Fields, Held, Item, Loc, Op, Shape, Snapshot, Struct, StructId, Val } from "./contract";
 
+/**
+ * Reversible state mirror backing both the live {@link Tracer} and the trace
+ * {@link Player}. Applies and undoes the nine {@link Op} variants without
+ * ever re-executing the algorithm.
+ */
+
+/** Plain JSON-like projection of a snapshot with item identities stripped. */
 export type Plain = Record<StructId, unknown>;
 
 const fmt = (at: Loc): string => `${at.s}[${at.k ?? ""}]${at.f ? "." + at.f : ""}`;
@@ -15,14 +22,17 @@ function empty(shape: Shape): Struct {
 export class Store {
   constructor(public structs: Snapshot = {}) {}
 
+  /** Creates an isolated store seeded with a deep clone of `snap`. */
   static from(snap: Snapshot): Store {
     return new Store(structuredClone(snap));
   }
 
+  /** Returns a deep-cloned snapshot of all structures currently in the store. */
   snapshot(): Snapshot {
     return structuredClone(this.structs);
   }
 
+  /** Returns the structure `s`, throwing if it does not exist. */
   struct(s: StructId): Struct {
     const st = own(this.structs, s);
     if (!st) throw new Error(`store: no structure ${s}`);
@@ -33,6 +43,7 @@ export class Store {
     return Object.hasOwn(this.structs, s);
   }
 
+  /** Reads the value at `at` across any shape (`seq` item value, `nodes`/`graph` field, or `vars`/`keyed` entry). */
   get(at: Loc): Val | undefined {
     const st = this.struct(at.s);
     if (st.shape === "seq") return this.item(at).v;
@@ -41,6 +52,7 @@ export class Store {
     return own(st.vals, String(at.k)); // vars and keyed
   }
 
+  /** Applies a single reversible op forward. */
   apply(op: Op): void {
     switch (op.o) {
       case "new":
@@ -82,6 +94,7 @@ export class Store {
     }
   }
 
+  /** Reverts a single op previously applied to this store. */
   undo(op: Op): void {
     switch (op.o) {
       case "new":
@@ -252,7 +265,11 @@ export class Store {
   }
 }
 
-// a snapshot without item identity: seq → values, nodes → elements, vars and keyed → values, graph → its parts
+/**
+ * Projects a snapshot into plain values with item identity stripped:
+ * `seq` -> values array, `nodes` -> element map, `vars`/`keyed` -> value map,
+ * `graph` -> `{ directed?, verts, edges }`. Structures matching `skip` are omitted.
+ */
 export function project(snap: Snapshot, skip: (s: StructId) => boolean = () => false): Plain {
   const out: Plain = {};
   for (const [s, st] of Object.entries(snap)) {
