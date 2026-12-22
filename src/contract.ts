@@ -112,6 +112,8 @@ export type Trace = {
 /** Output of the build transform handed to the runtime or bundled for the browser. */
 export type Build = {
   name: string;
+  source: string; // the file as written, directives and all
+  lines: number[]; // display line -> source line, 0-based
   display: string; // directives stripped; what the code panel shows
   code: string; // instrumented typescript
   ranges: Range[];

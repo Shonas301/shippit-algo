@@ -83,7 +83,7 @@ function applyEdits(text: string, edits: Edit[]): string {
  */
 export function transform(name: string, source: string, opts: { directives?: boolean } = {}): Build {
   const on = opts.directives ?? true;
-  const { display, directives } = strip(source);
+  const { display, directives, lines } = strip(source);
   const sf = ts.createSourceFile(name, display, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
   const lineOf = (pos: number): number => sf.getLineAndCharacterOfPosition(pos).line;
 
@@ -174,6 +174,8 @@ export function transform(name: string, source: string, opts: { directives?: boo
 
   return {
     name,
+    source,
+    lines,
     display,
     code: applyEdits(display, edits),
     ranges,

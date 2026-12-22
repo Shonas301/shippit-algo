@@ -21,8 +21,9 @@ const GPAD = 48;
 const VERT = 30;
 
 type Pt = { x: number; y: number };
-// bar: the tallest bar, 140 unless a scene wants a shorter row. size: the record field that sets a record's bar
-type Opts = { vmin: number; vmax: number; lifts: boolean; bar?: number; size?: string };
+// bar: the tallest bar, 140 unless a scene wants a shorter row. size: the record field that sets a record's bar.
+// slices: the run cuts slices at some point, so their line is kept from the start
+type Opts = { vmin: number; vmax: number; lifts: boolean; slices?: boolean; bar?: number; size?: string };
 
 function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}, parent?: Element): SVGElementTagNameMap[K] {
   const e = document.createElementNS(NS, tag);
@@ -188,7 +189,7 @@ export class Stage {
     }
     const roots = sc.rows.filter((r) => !r.parent);
     const lineOf = (r: Row): number => (r.parent ? roots.length + r.depth - 1 : roots.indexOf(r));
-    const lines = Math.max(...sc.rows.map(lineOf)) + 1;
+    const lines = Math.max(...sc.rows.map(lineOf), opts.slices ? roots.length : 0) + 1;
     const cols = Math.max(1, ...roots.map((r) => r.slots.length));
     const slotW = clamp((W - 80) / cols, 14, 64);
     const x0 = (W - cols * slotW) / 2;

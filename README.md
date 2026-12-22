@@ -4,6 +4,8 @@ algorithm visualizer for shippit.live. spikes 1 to 3: the build transform, the t
 
 one typescript source produces a trace (an initial snapshot plus steps of reversible ops). `pnpm demo` serves the demo on :8788 (quicksort, insertion sort, merge sort, avl insert, dijkstra): structure on the left, the code that ran on the right, step either way.
 
+the code shows twice: the plain algorithm, and the same file with the comments that draw it. at each step the `@step` that wrote the caption is lit, and a `@role` or `@region` is underlined while the current frame has it on the stage (`demo/annotated.ts`).
+
 - `pnpm test` runs the unit tests (store, directives, transform, tracer), the worked-example claims for quicksort, avl and item identity, and the conformance tests over 23 cases: 8 quicksort inputs, 4 insertion sort, 5 merge sort, 4 avl rotations, a 30-key avl session and a folded three-statement swap
   - seven conformance tests per case; 7a (item ids at the end match the untransformed source run on boxed values) runs with directives on and off on the 18 seq cases. 197 of 197 pass
   - test 6, 7a and 7b compare item ids, not just values. tests 1 and 3 compare values against the real structure
@@ -16,6 +18,8 @@ spike 3: `// @inline` above a pure read helper gives it no span (avl's `height`)
 a role (`// @role pivot = a[hi]`) names the item that was in the slot when the slot expression last changed value, stored as `{ $item: id }`. while the expression holds still the role stays with that item: across a swap, into another seq, or held in a local. an index out of range leaves the role absent. once the item is in no seq and no local (popped, overwritten), the role takes whatever the slot holds now.
 
 a held item carries `from`, the seq slot it was lifted out of, and hovers over that slot. a put-down `move` carries `lifted` so its undo can hold the item again; the item that lands back in a slot drops `from`. a slice's seq, and the `new` op that makes it, carry `from` too: the source seq and the start index.
+
+the three sorts are captioned: every test that decides something and every write to the array. merge sort also brackets the range it is on and the part merged so far.
 
 avl insert is captioned: each compare and descend, the empty spot, height updates, the balance checks, and each pointer change of a rotation. on an `if (c) stmt` one-liner a caption goes to the test, so the step that places the new node and a caller's relink after a call return stay uncaptioned.
 

@@ -46,7 +46,7 @@ describe("transform: quicksort", () => {
 
   it("strips every directive from the display source", () => {
     expect(build.display).not.toMatch(/@(action|step|fold|role|region)\b/);
-    expect(build.display.split("\n").length).toBe(quicksort.split("\n").length - 7);
+    expect(build.display.split("\n").length).toBe(quicksort.split("\n").length - 11);
     expect(build.display).toContain("      i++\n");
   });
 
@@ -71,7 +71,7 @@ describe("transform: quicksort", () => {
   it("instruments functions, tests, folds, captions and annotations", () => {
     expect(build.code).toContain("$.enter(0, { a, lo, hi }); try {");
     expect(build.code).toContain("finally { $.exit(1); }");
-    expect(build.code).toMatch(/if \(\$\.test\(\$\.at\(\d+, \{ a, lo, hi \}\), lo >= hi\)\) \{ \$\.at\(\d+, \{ a, lo, hi \}\); return \}/);
+    expect(build.code).toMatch(/if \(\$\.test\(\$\.at\(\d+, \{ a, lo, hi \}, false, \(\) => `[^`]*`\), lo >= hi\)\) \{ \$\.at\(\d+, \{ a, lo, hi \}\); return \}/);
     expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot, i, j \}, true\); i\+\+/);
     expect(build.code).toContain("() => `${a[j]} < pivot ${pivot}?`");
     expect(build.code).toContain('{ name: "smaller", kind: "region", get: () => $.range(a, lo, i, false), needs: ["i"] }');
@@ -91,7 +91,7 @@ describe("transform: quicksort", () => {
   });
 
   it("never captures a local before its declaration", () => {
-    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi \}\); const pivot = \$\.bind\("pivot", \$\.xe\(a, hi\)\)/);
+    expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi \}, false, \(\) => `[^`]*`\); const pivot = \$\.bind\("pivot", \$\.xe\(a, hi\)\)/);
     expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot \}\); let i = \$\.bind\("i", \$\.xv\("lo", lo\)\)/);
     expect(build.code).toMatch(/\$\.at\(\d+, \{ a, lo, hi, pivot, i \}\); for \(let j = \$\.bind\("j", \$\.xv\("lo", lo\)\)/);
   });

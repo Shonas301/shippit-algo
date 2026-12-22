@@ -2,6 +2,7 @@ import { builds } from "virtual:builds";
 import type { Trace } from "../src/contract";
 import { Player } from "../src/player";
 import { Session } from "../src/runtime";
+import { drawnNames, notedMarks, segments, type Mark } from "./annotated";
 import type { Lens } from "./graph-scene";
 import { TEACHING } from "./graphs";
 import { bookkeeping, caption, codeMarks, nextStop, prevStop, scene, sizeOf, stops } from "./scene";
@@ -48,9 +49,8 @@ const ui = {
   status: $("status"),
   svg: document.getElementById("stage") as unknown as SVGSVGElement,
   fname: $("fname"),
-  code: $("code"),
-  gutter: $("gutter"),
-  src: $("src"),
+  plain: { box: $("code"), gutter: $("gutter"), src: $("src") },
+  noted: { box: $("noted-code"), gutter: $("noted-gutter"), src: $("noted-src") },
   captionText: $("caption-text"),
   captionResult: $("caption-result"),
   stack: $("stack"),
@@ -83,7 +83,7 @@ const state = {
   vmin: 0,
   vmax: 1,
   lifts: false,
-  codeKey: "",
+  slices: false,
 };
 
 // ---- status
@@ -154,6 +154,7 @@ function load(trace: Trace): void {
   state.stops = stops(trace, state.every);
   const skip = bookkeeping(trace);
   state.lifts = trace.steps.some((s) => s.ops.some((o) => o.o === "move" && skip.has(o.to.s)));
+  state.slices = trace.steps.some((s) => s.ops.some((o) => o.o === "new" && o.from !== undefined));
   const bounds = valueBounds(trace, ALGOS[state.algo].lens?.size);
   state.vmin = bounds.vmin;
   state.vmax = bounds.vmax;
@@ -309,34 +310,30 @@ function setEvery(every: boolean): void {
 
 const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Renders the source with the active function tinted (`fn`) and current step range highlighted (`cur`). */
-function paintCode(text: string, fn: [number, number] | null, cur: [number, number] | null): void {
-  const key = `${text.length}|${fn}|${cur}`;
-  if (key === state.codeKey) return;
-  state.codeKey = key;
-  const cuts = new Set([0, text.length, ...(fn ?? []), ...(cur ?? [])]);
-  const at = [...cuts].sort((a, b) => a - b);
-  let html = "";
-  for (let i = 0; i < at.length - 1; i++) {
-    const [a, b] = [at[i], at[i + 1]];
-    const piece = esc(text.slice(a, b));
-    const cls = [fn && a >= fn[0] && b <= fn[1] ? "fn" : "", cur && a >= cur[0] && b <= cur[1] ? "cur" : ""].filter(Boolean);
-    html += cls.length ? `<span class="${cls.join(" ")}">${piece}</span>` : piece;
-  }
-  ui.src.innerHTML = html;
+type Pane = { box: HTMLElement; gutter: HTMLElement; src: HTMLElement };
+const painted = new WeakMap<Pane, string>();
+
+/** Renders a code pane with `marks` as classed spans, and scrolls the current lines into view. */
+function paintCode(pane: Pane, text: string, marks: Mark[]): void {
+  const key = JSON.stringify([text, marks]);
+  if (key === painted.get(pane)) return;
+  painted.set(pane, key);
+  pane.src.innerHTML = segments(text, marks)
+    .map((s) => (s.cls ? `<span class="${s.cls}">${esc(s.text)}</span>` : esc(s.text)))
+    .join("");
   const lines = text.split("\n").length;
-  if (ui.gutter.dataset.lines !== String(lines)) {
-    ui.gutter.dataset.lines = String(lines);
-    ui.gutter.textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
+  if (pane.gutter.dataset.lines !== String(lines)) {
+    pane.gutter.dataset.lines = String(lines);
+    pane.gutter.textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
   }
-  const hit = ui.src.querySelector<HTMLElement>(".cur");
-  if (hit) {
-    const box = ui.code;
-    const top = hit.offsetTop;
-    const bottom = top + hit.offsetHeight;
-    if (top < box.scrollTop + 16) box.scrollTop = Math.max(0, top - 40);
-    else if (bottom > box.scrollTop + box.clientHeight - 16) box.scrollTop = bottom - box.clientHeight + 40;
-  }
+  const hits = pane.src.querySelectorAll<HTMLElement>(".cur, .fired");
+  if (!hits.length) return;
+  const { box } = pane;
+  const last = hits[hits.length - 1];
+  const top = hits[0].offsetTop;
+  const bottom = last.offsetTop + last.offsetHeight;
+  if (top < box.scrollTop + 16) box.scrollTop = Math.max(0, top - 40);
+  else if (bottom > box.scrollTop + box.clientHeight - 16) box.scrollTop = bottom - box.clientHeight + 40;
 }
 
 function renderStack(frames: ReturnType<typeof scene>["stack"]): void {
@@ -374,12 +371,14 @@ function render(): void {
   const step = player.pos > 0 ? trace.steps[player.pos - 1] : null;
   const algo = ALGOS[state.algo];
   const sc = scene(player.store.structs, trace, step, algo.lens);
-  stage.draw(sc, { vmin: state.vmin, vmax: state.vmax, lifts: state.lifts, bar: algo.bar, size: algo.lens?.size });
+  stage.draw(sc, { vmin: state.vmin, vmax: state.vmax, lifts: state.lifts, slices: state.slices, bar: algo.bar, size: algo.lens?.size });
 
   const text = trace.source.files[0]?.text ?? "";
   ui.fname.textContent = `${trace.source.files[0]?.name ?? ""}.ts`;
-  const marks = codeMarks(trace, step);
-  paintCode(text, marks.fn, marks.cur);
+  const { fn, cur } = codeMarks(trace, step);
+  paintCode(ui.plain, text, [...(fn ? [{ at: fn, cls: "fn" }] : []), ...(cur ? [{ at: cur, cls: "cur" }] : [])]);
+  const { build } = buildOf(state.algo);
+  paintCode(ui.noted, build.source, notedMarks(build, step, { fn, cur }, drawnNames(sc)));
   const cap = caption(trace, step);
   ui.captionText.textContent = cap.text || (step ? "" : player.trace.steps.length ? "ready" : "");
   ui.captionResult.textContent = cap.result === null ? "" : String(cap.result);

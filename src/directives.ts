@@ -53,11 +53,13 @@ function parse(name: string, rest: string, srcLine: number): Pending {
 /**
  * Strips every directive from `source` and returns the clean `display` text
  * alongside the parsed directive list with 0-based `display` line numbers.
+ * `lines[n]` is the 0-based `source` line that display line `n` came from.
  * Throws if a directive has no following code line to attach to.
  */
-export function strip(source: string): { display: string; directives: Directive[] } {
+export function strip(source: string): { display: string; directives: Directive[]; lines: number[] } {
   const out: string[] = [];
   const directives: Directive[] = [];
+  const lines: number[] = [];
   let pending: Pending[] = [];
 
   source.split("\n").forEach((raw, srcLine) => {
@@ -81,10 +83,11 @@ export function strip(source: string): { display: string; directives: Directive[
       pending = [];
     }
     out.push(line);
+    lines.push(srcLine);
   });
 
   if (pending.length) throw new Error(`directive @${pending[0].kind} has no code after it`);
-  return { display: out.join("\n"), directives };
+  return { display: out.join("\n"), directives, lines };
 }
 
 /**

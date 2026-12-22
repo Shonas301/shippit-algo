@@ -60,21 +60,23 @@
     <p id="status" class="status" role="status" aria-live="polite"></p>
 
     <main class="grid">
-      <section class="stage frame" aria-label="stage">
-        <h2 class="label">stage</h2>
-        <svg id="stage" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="algorithm state"></svg>
-      </section>
       <div class="side">
-        <section class="code frame" aria-label="source">
-          <h2 class="label">source <span id="fname" class="dim"></span></h2>
-          <div id="code" class="code-scroll"><pre class="gutter" id="gutter"></pre><pre class="src" id="src"></pre></div>
-          <p id="caption" class="caption"><span id="caption-text"></span><span id="caption-result" class="result"></span></p>
+        <section class="stage frame" aria-label="stage">
+          <h2 class="label">stage</h2>
+          <svg id="stage" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="algorithm state"></svg>
         </section>
         <section class="stack frame" aria-label="call stack">
           <h2 class="label">call stack</h2>
           <ol id="stack" class="frames"></ol>
         </section>
       </div>
+      <section class="code frame" aria-label="source">
+        <h2 class="label">source <span id="fname" class="dim"></span></h2>
+        <div id="code" class="code-scroll" tabindex="0" role="group" aria-label="plain source"><pre class="gutter" id="gutter"></pre><pre class="src" id="src"></pre></div>
+        <h2 class="label second">what draws it <span class="note">the same file, with its comments</span></h2>
+        <div id="noted-code" class="code-scroll noted" tabindex="0" role="group" aria-label="source with the comments that draw the stage"><pre class="gutter" id="noted-gutter"></pre><pre class="src" id="noted-src"></pre></div>
+        <p id="caption" class="caption"><span id="caption-text"></span><span id="caption-result" class="result"></span></p>
+      </section>
     </main>
 
     <footer class="transport frame">
