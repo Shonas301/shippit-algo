@@ -1,0 +1,2 @@
+# minutes. skip versions published in the last day
+minimumReleaseAge: 1440
