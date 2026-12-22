@@ -6,6 +6,10 @@ one typescript source produces a trace (an initial snapshot plus steps of revers
 
 the code shows twice: the plain algorithm, and the same file with the comments that draw it. at each step the `@step` that wrote the caption is lit, and a `@role` or `@region` is underlined while the current frame has it on the stage (`demo/annotated.ts`).
 
+a run has a link: "copy link" gives the algorithm, its input, the step and the stepping mode as a query string (`?algo=mergesort&values=5,2,8&step=12`, `demo/link.ts`). the run is made again from its input, so an edit to an algorithm can move where an old link's step lands. a tree's link carries its inserts in order, 200 at most.
+
+from 1200px wide the page is the window's height and the stage scales to fit. below that it scrolls as before.
+
 - `pnpm test` runs the unit tests (store, directives, transform, tracer), the worked-example claims for quicksort, avl and item identity, and the conformance tests over 23 cases: 8 quicksort inputs, 4 insertion sort, 5 merge sort, 4 avl rotations, a 30-key avl session and a folded three-statement swap
   - seven conformance tests per case; 7a (item ids at the end match the untransformed source run on boxed values) runs with directives on and off on the 18 seq cases. 197 of 197 pass
   - test 6, 7a and 7b compare item ids, not just values. tests 1 and 3 compare values against the real structure

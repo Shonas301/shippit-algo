@@ -425,6 +425,57 @@ h2.second {
   text-align: right;
 }
 
+/* wide: the page is the window's height and the stage scales to fit it, so the controls and the caption
+   stay in view and the picture holds still. the stack sits beside the stage. in a window too short for
+   the panels' minimums the page scrolls and the controls stick */
+@media (min-width: 1200px) {
+  body {
+    height: 100vh;
+  }
+
+  .grid {
+    flex: 1 0 0px;
+    min-height: 440px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .side {
+    flex-direction: row;
+  }
+
+  .stage {
+    min-width: 0;
+    min-height: 0;
+  }
+
+  #stage {
+    height: 0;
+    min-height: 0;
+  }
+
+  .stack {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 190px;
+  }
+
+  .frames {
+    flex: 1 1 0px;
+    flex-direction: column;
+    height: 0;
+  }
+
+  .code-scroll {
+    min-height: 0;
+  }
+
+  .transport {
+    position: sticky;
+    bottom: 8px;
+    background: var(--canvas);
+  }
+}
+
 .toggle {
   display: flex;
 }

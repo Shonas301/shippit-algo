@@ -5,6 +5,7 @@ import { Session } from "../src/runtime";
 import { drawnNames, notedMarks, segments, type Mark } from "./annotated";
 import type { Lens } from "./graph-scene";
 import { TEACHING } from "./graphs";
+import { fromSearch, MAX_KEYS, parseValues, toSearch, type Input, type Kind, type Run } from "./link";
 import { bookkeeping, caption, codeMarks, nextStop, prevStop, scene, sizeOf, stops } from "./scene";
 import { Stage } from "./stage";
 
@@ -15,7 +16,7 @@ import { Stage } from "./stage";
  */
 
 // lens: how the scene reads a graph and the structures beside it. bar: the tallest bar, if not 140
-type Algo = { file: string; kind: "seq" | "tree" | "graph"; lens?: Lens; bar?: number };
+type Algo = { file: string; kind: Kind; lens?: Lens; bar?: number };
 const ALGOS: Record<string, Algo> = {
   quicksort: { file: "quicksort", kind: "seq" },
   insertion: { file: "insertion", kind: "seq" },
@@ -23,7 +24,6 @@ const ALGOS: Record<string, Algo> = {
   avl: { file: "avl", kind: "tree" },
   dijkstra: { file: "dijkstra", kind: "graph", lens: { graph: "g", dist: "dist", prev: "prev", settled: "settled", size: "d" }, bar: 72 },
 };
-const MAX_VALUES = 32;
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const e = document.getElementById(id);
@@ -64,6 +64,7 @@ const ui = {
   speed: $<HTMLInputElement>("speed"),
   gChanges: $<HTMLButtonElement>("g-changes"),
   gEvery: $<HTMLButtonElement>("g-every"),
+  link: $<HTMLButtonElement>("link"),
 };
 
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -73,7 +74,7 @@ const state = {
   algo: "quicksort",
   session: null as Session | null,
   tree: null as object | null, // the avl session's Tree
-  keys: new Set<number>(),
+  input: { kind: "seq", values: [] } as Input, // what the run on the stage was given, not what the fields say now
   trace: null as Trace | null,
   player: null as Player | null,
   stops: [0],
@@ -84,6 +85,7 @@ const state = {
   vmax: 1,
   lifts: false,
   slices: false,
+  booted: false,
 };
 
 // ---- status
@@ -147,8 +149,9 @@ function valueBounds(trace: Trace, sizeField?: string): { vmin: number; vmax: nu
   return { vmin: Math.min(0, ...nums), vmax: Math.max(1, ...nums) };
 }
 
-/** Loads a trace into a new {@link Player}, computes stop points and bar scale bounds, and renders step 0. */
-function load(trace: Trace): void {
+/** Loads a trace into a new {@link Player}, computes stop points and bar scale bounds, and renders step `at`. */
+function load(trace: Trace, input: Input, at = 0): void {
+  state.input = input;
   state.trace = trace;
   state.player = new Player(trace);
   state.stops = stops(trace, state.every);
@@ -159,21 +162,36 @@ function load(trace: Trace): void {
   state.vmin = bounds.vmin;
   state.vmax = bounds.vmax;
   ui.scrub.max = String(trace.steps.length);
+  state.player.seek(at);
   render();
+  // the address names the run on the stage, without a step. a plain visit keeps its plain address
+  if (state.booted) address(toSearch(currentRun(0)));
 }
 
-function parseValues(raw: string): number[] {
-  const parts = raw.split(/[\s,]+/).filter(Boolean);
-  if (!parts.length) throw new Error("enter some values, e.g. 5, 2, 8");
-  if (parts.length > MAX_VALUES) throw new Error(`at most ${MAX_VALUES} values, got ${parts.length}`);
-  return parts.map((p) => {
-    const n = Number(p);
-    if (!Number.isFinite(n)) throw new Error(`"${p}" is not a number`);
-    return n;
-  });
+function currentRun(step: number): Run {
+  return { algo: state.algo, input: state.input, step, every: state.every };
 }
 
-function runSort(play: boolean): void {
+// replaced, not pushed: back leaves the page
+function address(search: string | null): void {
+  history.replaceState(null, "", `${location.pathname}${search ?? ""}`);
+}
+
+async function copyLink(): Promise<void> {
+  pause();
+  const search = toSearch(currentRun(state.player?.pos ?? 0));
+  if (search === null) throw new Error(`a link takes at most ${MAX_KEYS} keys`);
+  address(search);
+  try {
+    await navigator.clipboard.writeText(location.href);
+    say("link copied: this run, at this step");
+  } catch (err) {
+    console.error("demo: clipboard refused", err);
+    say("couldn't reach the clipboard. the link is in the address bar");
+  }
+}
+
+function runSort(play: boolean, at = 0): void {
   pause();
   const values = parseValues(ui.values.value);
   const { build, run } = buildOf(state.algo);
@@ -182,7 +200,7 @@ function runSort(play: boolean): void {
   state.session = session;
   stage.reset();
   const trace = session.run(action, [session.seq("a", values)]);
-  load(trace);
+  load(trace, { kind: "seq", values }, at);
   say(`${action}(${values.join(", ")}): ${trace.steps.length} steps`);
   if (play) start();
 }
@@ -193,13 +211,14 @@ function newTree(): void {
   const session = new Session(build, run);
   state.session = session;
   state.tree = session.create("Tree");
-  state.keys.clear();
   stage.reset();
-  load(blank(session));
+  load(blank(session), { kind: "tree", keys: [] });
   say("empty tree. insert a key");
 }
 
-function insertKey(k: number): void {
+const treeKeys = (): number[] => (state.input.kind === "tree" ? state.input.keys : []);
+
+function insertKey(k: number, play = true, at = 0): void {
   if (!Number.isFinite(k)) throw new Error("enter a number to insert");
   const { session, tree, player } = state;
   if (!session || !tree) throw new Error("no tree session");
@@ -209,16 +228,16 @@ function insertKey(k: number): void {
     player.seek(player.trace.steps.length);
     render();
   }
-  const dup = state.keys.has(k);
+  const keys = treeKeys();
+  const dup = keys.includes(k);
   const trace = session.run("insert", [tree, k]);
-  state.keys.add(k);
-  load(trace);
+  load(trace, { kind: "tree", keys: [...keys, k] }, at);
   say(`insert(${k}): ${trace.steps.length} steps${dup ? ` · ${k} is already in the tree, nothing changes` : ""}`);
-  start();
+  if (play) start();
 }
 
 // a fresh session per run: the structures the code makes are named after its locals, and a second run would make dist#2
-function runGraph(play: boolean): void {
+function runGraph(play: boolean, at = 0): void {
   pause();
   const { build, run } = buildOf(state.algo);
   const session = new Session(build, run);
@@ -226,21 +245,43 @@ function runGraph(play: boolean): void {
   stage.reset();
   const source = ui.source.value;
   const trace = session.run("dijkstra", [session.graph("g", TEACHING), source]);
-  load(trace);
+  load(trace, { kind: "graph", from: source }, at);
   say(`dijkstra from ${source}: ${trace.steps.length} steps`);
   if (play) start();
 }
 
-function pick(algo: string): void {
+function show(algo: string): Kind {
   if (!ALGOS[algo]) throw new Error(`unknown algorithm ${algo}`);
   state.algo = algo;
   const kind = ALGOS[algo].kind;
   ui.seqControls.hidden = kind !== "seq";
   ui.treeControls.hidden = kind !== "tree";
   ui.graphControls.hidden = kind !== "graph";
+  return kind;
+}
+
+function pick(algo: string): void {
+  const kind = show(algo);
   if (kind === "tree") newTree();
   else if (kind === "graph") runGraph(false);
   else runSort(false);
+}
+
+/** Runs a link's input again and stops, paused, at its step. */
+function open({ algo, input, step, every }: Run): void {
+  ui.algo.value = algo;
+  show(algo);
+  setEvery(every);
+  if (input.kind === "seq") {
+    ui.values.value = input.values.join(", ");
+    runSort(false, step);
+  } else if (input.kind === "graph") {
+    ui.source.value = input.from;
+    runGraph(false, step);
+  } else {
+    newTree();
+    input.keys.forEach((k, i) => insertKey(k, false, i === input.keys.length - 1 ? step : 0));
+  }
 }
 
 // ---- playback
@@ -424,7 +465,7 @@ ui.key.addEventListener("keydown", guard((e: KeyboardEvent) => {
   if (e.key === "Enter") ui.insert.click();
 }));
 ui.insertRandom.addEventListener("click", guard(() => {
-  const free = Array.from({ length: 99 }, (_, i) => i + 1).filter((k) => !state.keys.has(k));
+  const free = Array.from({ length: 99 }, (_, i) => i + 1).filter((k) => !treeKeys().includes(k));
   if (!free.length) throw new Error("every key from 1 to 99 is already in the tree");
   const k = free[Math.floor(Math.random() * free.length)];
   ui.key.value = String(k);
@@ -444,6 +485,7 @@ ui.scrub.addEventListener("input", guard(() => (pause(), seek(Number(ui.scrub.va
 ui.speed.addEventListener("input", guard(syncDur));
 ui.gChanges.addEventListener("click", guard(() => setEvery(false)));
 ui.gEvery.addEventListener("click", guard(() => setEvery(true)));
+ui.link.addEventListener("click", () => void copyLink().catch(fail));
 reduced.addEventListener("change", guard(syncDur));
 
 document.addEventListener("keydown", guard((e: KeyboardEvent) => {
@@ -470,5 +512,15 @@ window.addEventListener("unhandledrejection", (e) => fail(e.reason));
 
 guard(() => {
   syncDur();
-  pick(ui.algo.value);
+  try {
+    const kinds = new Map(Object.entries(ALGOS).map(([id, a]) => [id, a.kind]));
+    const run = fromSearch(location.search, kinds, Object.keys(TEACHING.vertices));
+    if (run) open(run);
+    else pick(ui.algo.value);
+  } catch (err) {
+    // a bad link still gets a working page, with the reason in the status line
+    pick(ui.algo.value);
+    fail(err);
+  }
+  state.booted = true;
 })();
