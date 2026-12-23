@@ -228,7 +228,14 @@ input[type="range"] {
   min-height: 420px;
 }
 
-#stage {
+#stage[hidden],
+#map[hidden],
+.key[hidden] {
+  display: none;
+}
+
+#stage,
+#map {
   width: 100%;
   flex: 1;
   min-height: 360px;
@@ -268,6 +275,11 @@ input[type="range"] {
   line-height: 1.55;
 }
 
+/* both lines of the wave, where the page scrolls */
+.wave .code-scroll {
+  min-height: 430px;
+}
+
 .gutter {
   color: var(--dim);
   text-align: right;
@@ -285,6 +297,30 @@ input[type="range"] {
 
 .src .fn {
   background: var(--faint);
+}
+
+.code.wave .second,
+.code.wave .noted {
+  display: none;
+}
+
+/* the two lines a wave is made of, in the colours of its cells. the counts are the last beat's */
+.src .reach {
+  color: var(--canvas);
+  background: var(--gold);
+}
+
+.src .settle {
+  color: var(--canvas);
+  background: var(--jade);
+}
+
+.src .reach::after {
+  content: var(--reached, "");
+}
+
+.src .settle::after {
+  content: var(--settled, "");
 }
 
 .src .cur {
@@ -448,7 +484,8 @@ h2.second {
     min-height: 0;
   }
 
-  #stage {
+  #stage,
+  #map {
     height: 0;
     min-height: 0;
   }
@@ -465,7 +502,8 @@ h2.second {
     height: 0;
   }
 
-  .code-scroll {
+  .code-scroll,
+  .wave .code-scroll {
     min-height: 0;
   }
 
@@ -480,8 +518,143 @@ h2.second {
   display: flex;
 }
 
-.toggle button + button {
+/* a hidden button before it doesn't count */
+.toggle button:not([hidden]) ~ button {
   border-left: none;
+}
+
+#brush button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#brush i {
+  width: 10px;
+  height: 10px;
+  border: 1px solid currentColor;
+}
+
+/* ---- the painted grid */
+
+#map {
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#map text {
+  font-family: var(--mono);
+  pointer-events: none;
+}
+
+#map .cost {
+  font-size: 11px;
+  fill: #aab6d0;
+}
+
+#map .settled {
+  fill: var(--jade);
+  opacity: 0.42;
+}
+
+#map .waiting {
+  fill: var(--gold);
+}
+
+#map .case,
+#map .line {
+  fill: none;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+#map .case {
+  stroke: var(--canvas);
+}
+
+#map .line {
+  stroke: #f4ecd0;
+}
+
+#map .case.thin {
+  stroke-width: 3;
+}
+
+#map .line.thin {
+  stroke-width: 1;
+  opacity: 0.7;
+}
+
+#map .case.heavy {
+  stroke-width: 5;
+}
+
+#map .line.heavy {
+  stroke-width: 2.4;
+}
+
+/* a run needs the room: every fifth line stays */
+#map.running .thin {
+  display: none;
+}
+
+#map .from,
+#map .focus,
+#map .touched {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  pointer-events: none;
+}
+
+#map .touched {
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+#map .dist,
+#map .left {
+  fill: #fff;
+  stroke: var(--canvas);
+  stroke-width: 4px;
+  paint-order: stroke;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+#map .dist {
+  font-size: 12px;
+}
+
+#map .left {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 10px 0 0;
+  min-height: 1.4em;
+  font-size: 13px;
+}
+
+.key i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+}
+
+.key .waiting {
+  background: var(--gold);
+}
+
+.key .settled {
+  background: color-mix(in srgb, var(--jade) 60%, var(--canvas));
 }
 
 /* ---- svg stage */

@@ -1,3 +1,5 @@
+import { idOf, MAX_COST, N } from "./terrain";
+
 /**
  * A link to a run: what went in and where to stop, as a query string. Pure, no dom.
  *
@@ -5,11 +7,13 @@
  * steps of the algorithm as it is now: past the end it clamps, after an edit it may land elsewhere.
  */
 
-export type Kind = "seq" | "tree" | "graph";
+export type Kind = "seq" | "tree" | "graph" | "grid";
 
-// values: what a sort ran on. keys: every insert into the tree in order, repeats too. from: the graph's source
-export type Input = { kind: "seq"; values: number[] } | { kind: "tree"; keys: number[] } | { kind: "graph"; from: string };
-export type Run = { algo: string; input: Input; step: number; every: boolean };
+// values: what a sort ran on. keys: every insert into the tree in order, repeats too. from: the graph's source.
+// cost: what each cell of the painted grid costs to enter, row by row
+export type Input = { kind: "seq"; values: number[] } | { kind: "tree"; keys: number[] } | { kind: "graph"; from: string } | { kind: "grid"; cost: number[]; from: string };
+// cells: a grid's middle level. a grid's step counts places on the level the link names: units of cost, cells or steps
+export type Run = { algo: string; input: Input; step: number; every: boolean; cells?: boolean };
 
 export const MAX_VALUES = 32;
 export const MAX_KEYS = 200;
@@ -39,10 +43,12 @@ export function toSearch(run: Run): string | null {
   const parts = [`algo=${encodeURIComponent(run.algo)}`];
   if (input.kind === "seq") parts.push(`values=${list(input.values)}`);
   else if (input.kind === "graph") parts.push(`from=${encodeURIComponent(input.from)}`);
+  else if (input.kind === "grid") parts.push(`ground=${input.cost.join("")}`, `from=${input.from}`);
   else if (input.keys.length > MAX_KEYS) return null;
   else if (input.keys.length) parts.push(`keys=${list(input.keys)}`);
   if (run.step > 0) parts.push(`step=${run.step}`);
   if (run.every) parts.push("every=1");
+  else if (run.cells) parts.push("cells=1");
   return `?${parts.join("&")}`;
 }
 
@@ -55,13 +61,24 @@ export function fromSearch(search: string, algos: Map<string, Kind>, vertices: s
   if (!kind) throw new Error(`the link names no algorithm here: "${algo}"`);
   const step = q.get("step") ?? "0";
   if (!/^\d{1,9}$/.test(step)) throw new Error(`the link's step is not a step: "${step}"`);
-  return { algo, input: inputOf(kind, q, vertices), step: Number(step), every: q.get("every") === "1" };
+  const every = q.get("every") === "1";
+  const run = { algo, input: inputOf(kind, q, vertices), step: Number(step), every };
+  return kind === "grid" ? { ...run, cells: !every && q.get("cells") === "1" } : run;
 }
 
 function inputOf(kind: Kind, q: URLSearchParams, vertices: string[]): Input {
   if (kind === "seq") return { kind, values: parseValues(q.get("values") ?? "") };
   if (kind === "tree") return { kind, keys: parseNumbers(q.get("keys") ?? "", MAX_KEYS) };
   const from = q.get("from") ?? "";
+  if (kind === "grid") {
+    const ground = q.get("ground") ?? "";
+    if (ground.length !== N * N || !new RegExp(`^[1-${MAX_COST}]+$`).test(ground)) {
+      throw new Error(`the link's ground is not ${N * N} costs from 1 to ${MAX_COST}`);
+    }
+    const cost = [...ground].map(Number);
+    if (!cost.some((_, i) => idOf(i) === from)) throw new Error(`the link starts at no cell of the grid: "${from}"`);
+    return { kind, cost, from };
+  }
   if (!vertices.includes(from)) throw new Error(`the link starts at no vertex of the graph: "${from}"`);
   return { kind, from };
 }

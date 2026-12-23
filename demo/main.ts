@@ -2,12 +2,16 @@ import { builds } from "virtual:builds";
 import type { Trace } from "../src/contract";
 import { Player } from "../src/player";
 import { Session } from "../src/runtime";
-import { drawnNames, notedMarks, segments, type Mark } from "./annotated";
+import { drawnNames, notedMarks, segments, waveMarks, type Mark } from "./annotated";
 import type { Lens } from "./graph-scene";
+import type { GraphData } from "../src/graph";
 import { TEACHING } from "./graphs";
 import { fromSearch, MAX_KEYS, parseValues, toSearch, type Input, type Kind, type Run } from "./link";
 import { bookkeeping, caption, codeMarks, nextStop, prevStop, scene, sizeOf, stops } from "./scene";
+import { TerrainMap, shade } from "./map";
 import { Stage } from "./stage";
+import { GROUNDS, idOf, N } from "./terrain";
+import { TerrainRun, type Level } from "./terrain-run";
 
 /**
  * Demo page entry point. Coordinates algorithm selection, session/trace
@@ -23,6 +27,7 @@ const ALGOS: Record<string, Algo> = {
   mergesort: { file: "mergesort", kind: "seq" },
   avl: { file: "avl", kind: "tree" },
   dijkstra: { file: "dijkstra", kind: "graph", lens: { graph: "g", dist: "dist", prev: "prev", settled: "settled", size: "d" }, bar: 72 },
+  terrain: { file: "dijkstra", kind: "grid", lens: { graph: "g", dist: "dist", prev: "prev", settled: "settled" } },
 };
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -46,8 +51,17 @@ const ui = {
   graphControls: $("graph-controls"),
   source: $<HTMLSelectElement>("source"),
   runGraph: $<HTMLButtonElement>("run-graph"),
+  gridControls: $("grid-controls"),
+  ground: $<HTMLSelectElement>("ground"),
+  brush: $("brush"),
+  cell: $<HTMLSelectElement>("cell"),
+  runGrid: $<HTMLButtonElement>("run-grid"),
   status: $("status"),
   svg: document.getElementById("stage") as unknown as SVGSVGElement,
+  map: document.getElementById("map") as unknown as SVGSVGElement,
+  mapKey: $("map-key"),
+  over: $("over"),
+  code: $("source-panel"),
   fname: $("fname"),
   plain: { box: $("code"), gutter: $("gutter"), src: $("src") },
   noted: { box: $("noted-code"), gutter: $("noted-gutter"), src: $("noted-src") },
@@ -62,6 +76,8 @@ const ui = {
   scrub: $<HTMLInputElement>("scrub"),
   counter: $("counter"),
   speed: $<HTMLInputElement>("speed"),
+  gBeats: $<HTMLButtonElement>("g-beats"),
+  gCells: $<HTMLButtonElement>("g-cells"),
   gChanges: $<HTMLButtonElement>("g-changes"),
   gEvery: $<HTMLButtonElement>("g-every"),
   link: $<HTMLButtonElement>("link"),
@@ -69,6 +85,7 @@ const ui = {
 
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 const stage = new Stage(ui.svg);
+const map = new TerrainMap(ui.map, { stroke: guard(stroke), done: guard(strokeDone), over: guard(over) });
 
 const state = {
   algo: "quicksort",
@@ -86,7 +103,12 @@ const state = {
   lifts: false,
   slices: false,
   booted: false,
+  terrain: new TerrainRun(traceTerrain, GROUNDS.river()),
+  brush: 6 as number | "from",
+  stroking: false,
 };
+
+const onGrid = (): boolean => ALGOS[state.algo].kind === "grid";
 
 // ---- status
 
@@ -169,6 +191,10 @@ function load(trace: Trace, input: Input, at = 0): void {
 }
 
 function currentRun(step: number): Run {
+  if (onGrid()) {
+    const { cost, from, level } = state.terrain;
+    return { algo: state.algo, input: { kind: "grid", cost, from }, step, every: level === "every", cells: level === "cells" };
+  }
   return { algo: state.algo, input: state.input, step, every: state.every };
 }
 
@@ -179,7 +205,7 @@ function address(search: string | null): void {
 
 async function copyLink(): Promise<void> {
   pause();
-  const search = toSearch(currentRun(state.player?.pos ?? 0));
+  const search = toSearch(currentRun(place()?.at ?? 0));
   if (search === null) throw new Error(`a link takes at most ${MAX_KEYS} keys`);
   address(search);
   try {
@@ -250,6 +276,73 @@ function runGraph(play: boolean, at = 0): void {
   if (play) start();
 }
 
+// ---- the painted grid. its run is in state.terrain, and has a place on one of three levels instead of a step
+
+const GROUND_NAMES = Object.keys(GROUNDS);
+// one toggle over the numbered brushes and the one that moves the source
+const BRUSHES: (number | "from")[] = [1, 2, 3, 6, 9, "from"];
+
+function traceTerrain(data: GraphData, from: string): Trace {
+  const { build, run } = buildOf("terrain");
+  const session = new Session(build, run);
+  const trace = session.run("dijkstra", [session.graph("g", data), from]);
+  say(`dijkstra from ${from}: ${trace.steps.length} steps`);
+  return trace;
+}
+
+/** Shows new ground, or the same from another cell, as a map with no run on it. */
+function landed(): void {
+  const { cost, dist, from } = state.terrain;
+  map.land(cost, dist, from);
+  ui.cell.value = from;
+  if (!state.stroking) ui.over.textContent = ""; // it read the ground before this
+  const drawn = cost.join();
+  ui.ground.value = GROUND_NAMES.find((g) => GROUNDS[g]().join() === drawn) ?? "";
+  say(`from ${from}, the farthest cell is ${Math.max(...dist)} away`);
+}
+
+// one address per change of ground, not per event: safari throws past 100 in 30 s
+function settledOn(): void {
+  landed();
+  render();
+  if (state.booted) address(toSearch(currentRun(0)));
+}
+
+function stroke(cells: number[]): void {
+  pause();
+  state.stroking = true;
+  const t = state.terrain;
+  if (state.brush === "from") {
+    const to = idOf(cells[cells.length - 1]);
+    if (to === t.from) return;
+    t.set(t.cost, to);
+  } else if (!t.paint(cells, state.brush)) return;
+  landed();
+  render();
+}
+
+function strokeDone(): void {
+  settledOn();
+  state.stroking = false;
+  render();
+}
+
+function over(cell: number): void {
+  const { cost, dist } = state.terrain;
+  ui.over.textContent = `${idOf(cell)}: ${cost[cell]} to enter, ${dist[cell]} away`;
+}
+
+function setBrush(brush: number | "from"): void {
+  state.brush = brush;
+  [...ui.brush.children].forEach((b, i) => b.setAttribute("aria-pressed", String(BRUSHES[i] === brush)));
+}
+
+function setLevel(level: Level): void {
+  state.terrain.setLevel(level);
+  for (const [b, l] of [[ui.gBeats, "beats"], [ui.gCells, "cells"], [ui.gEvery, "every"]] as const) b.setAttribute("aria-pressed", String(l === level));
+  render();
+}
+
 function show(algo: string): Kind {
   if (!ALGOS[algo]) throw new Error(`unknown algorithm ${algo}`);
   state.algo = algo;
@@ -257,6 +350,16 @@ function show(algo: string): Kind {
   ui.seqControls.hidden = kind !== "seq";
   ui.treeControls.hidden = kind !== "tree";
   ui.graphControls.hidden = kind !== "graph";
+  const grid = kind === "grid";
+  ui.gridControls.hidden = !grid;
+  ui.mapKey.hidden = !grid;
+  ui.map.toggleAttribute("hidden", !grid);
+  ui.svg.toggleAttribute("hidden", grid);
+  ui.gBeats.hidden = !grid;
+  ui.gCells.hidden = !grid;
+  ui.gChanges.hidden = grid;
+  // "every step" is on both toggles, and each remembers its own
+  if (!grid) ui.gEvery.setAttribute("aria-pressed", String(state.every));
   return kind;
 }
 
@@ -264,13 +367,27 @@ function pick(algo: string): void {
   const kind = show(algo);
   if (kind === "tree") newTree();
   else if (kind === "graph") runGraph(false);
+  else if (kind === "grid") {
+    pause();
+    state.terrain.seek(0);
+    setLevel(state.terrain.level);
+    settledOn();
+  }
   else runSort(false);
 }
 
 /** Runs a link's input again and stops, paused, at its step. */
-function open({ algo, input, step, every }: Run): void {
+function open({ algo, input, step, every, cells }: Run): void {
   ui.algo.value = algo;
   show(algo);
+  if (input.kind === "grid") {
+    state.terrain.set(input.cost, input.from);
+    landed();
+    state.terrain.setLevel(every ? "every" : cells ? "cells" : "beats");
+    state.terrain.seek(step);
+    setLevel(state.terrain.level);
+    return;
+  }
   setEvery(every);
   if (input.kind === "seq") {
     ui.values.value = input.values.join(", ");
@@ -296,7 +413,19 @@ function syncDur(): void {
   document.documentElement.style.setProperty("--dur", `${d}ms`);
 }
 
+// where the run is and where it ends: steps, or places on the grid's level
+function place(): { at: number; end: number } | null {
+  if (onGrid()) return { at: state.terrain.at, end: state.terrain.end };
+  const p = state.player;
+  return p && { at: p.pos, end: p.trace.steps.length };
+}
+
 function seek(pos: number): void {
+  if (onGrid()) {
+    state.terrain.seek(pos);
+    render();
+    return;
+  }
   const p = state.player;
   if (!p) return;
   p.seek(pos);
@@ -304,26 +433,27 @@ function seek(pos: number): void {
 }
 
 function forward(): boolean {
-  const p = state.player;
-  if (!p || p.pos >= p.trace.steps.length) return false;
-  seek(nextStop(state.stops, p.pos));
+  const p = place();
+  if (!p || p.at >= p.end) return false;
+  seek(onGrid() ? p.at + 1 : nextStop(state.stops, p.at));
   return true;
 }
 
 function backward(): void {
-  const p = state.player;
-  if (p) seek(prevStop(state.stops, p.pos));
+  const p = place();
+  if (p) seek(onGrid() ? p.at - 1 : prevStop(state.stops, p.at));
 }
 
 function start(): void {
-  const p = state.player;
-  if (!p || !p.trace.steps.length) return;
-  if (p.pos >= p.trace.steps.length) seek(0);
+  const p = place();
+  if (!p?.end) return;
+  if (p.at >= p.end) seek(0);
   state.playing = true;
   ui.play.textContent = "pause";
   const tick = guard((): void => {
     if (!state.playing) return;
-    if (!forward() || (state.player && state.player.pos >= state.player.trace.steps.length)) {
+    const p = forward() ? place() : null;
+    if (!p || p.at >= p.end) {
       pause();
       return;
     }
@@ -367,7 +497,7 @@ function paintCode(pane: Pane, text: string, marks: Mark[]): void {
     pane.gutter.dataset.lines = String(lines);
     pane.gutter.textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
   }
-  const hits = pane.src.querySelectorAll<HTMLElement>(".cur, .fired");
+  const hits = pane.src.querySelectorAll<HTMLElement>(".cur, .fired, .reach, .settle");
   if (!hits.length) return;
   const { box } = pane;
   const last = hits[hits.length - 1];
@@ -405,7 +535,63 @@ function renderStack(frames: ReturnType<typeof scene>["stack"]): void {
   }
 }
 
+function renderTerrain(): void {
+  const t = state.terrain;
+  const { build } = buildOf("terrain");
+  const every = t.level === "every";
+  const ran = t.pos > 0 ? t.player : null; // asking for the player on the map would make the trace
+  const step = ran ? ran.trace.steps[t.pos - 1] : null;
+  const sc = ran ? scene(ran.store.structs, ran.trace, step, ALGOS.terrain.lens) : null;
+  const vertices = every ? (sc?.graph?.vertices ?? []) : [];
+  map.draw(t.view(), {
+    focus: every ? (vertices.find((v) => v.tags.some((x) => x.name === "current"))?.id ?? null) : t.cell,
+    touched: vertices.filter((v) => v.read || v.written).map((v) => v.id),
+  });
+
+  ui.fname.textContent = `${build.name}.ts`;
+  const { reached, settled } = t.counts;
+  // no comment draws a beat or a cell. one pane has room for both lines of the wave
+  ui.code.classList.toggle("wave", !every);
+  if (every) {
+    const { fn, cur } = ran ? codeMarks(ran.trace, step) : { fn: null, cur: null };
+    paintCode(ui.plain, build.display, [...(fn ? [{ at: fn, cls: "fn" }] : []), ...(cur ? [{ at: cur, cls: "cur" }] : [])]);
+    paintCode(ui.noted, build.source, notedMarks(build, step, { fn, cur }, sc ? drawnNames(sc) : []));
+  } else {
+    paintCode(ui.plain, build.display, waveMarks(build));
+    // css strings, so a count changes without the pane being painted again
+    for (const [name, n] of [["--reached", reached], ["--settled", settled]] as const) {
+      document.documentElement.style.setProperty(name, ran ? `"  × ${n}"` : '""');
+    }
+  }
+
+  const cap = every && ran ? caption(ran.trace, step) : { text: "", result: null };
+  const cells = (n: number): string => `${n} ${n === 1 ? "cell" : "cells"}`;
+  ui.captionText.textContent = !ran
+    ? "paint the ground. each line is one further from the ring"
+    : every
+      ? cap.text
+      : t.level === "cells"
+        ? `${t.cell} settles at ${t.clock}. ${cells(reached)} reached from it`
+        : `cost ${t.clock}: ${cells(settled)} settled, ${reached} reached`;
+  ui.captionResult.textContent = cap.result === null ? "" : String(cap.result);
+  ui.captionResult.className = `result${cap.result === null ? "" : ` ${cap.result}`}`;
+  renderStack(sc?.stack ?? []);
+
+  // "every step" can't count its steps without a trace, and a stroke shouldn't make one per event
+  if (state.stroking) return;
+  const { at, end } = { at: t.at, end: t.end };
+  ui.scrub.max = String(end);
+  ui.scrub.value = String(at);
+  ui.counter.textContent = !ran ? "map" : every ? `step ${at} / ${end}` : t.level === "cells" ? `cell ${at} / ${end}` : `cost ${t.clock} / ${end - 1}`;
+}
+
 function render(): void {
+  if (onGrid()) {
+    syncDur();
+    renderTerrain();
+    return;
+  }
+  ui.code.classList.remove("wave");
   const { player, trace } = state;
   if (!player || !trace) return;
   syncDur();
@@ -476,15 +662,48 @@ for (const id of Object.keys(TEACHING.vertices)) ui.source.add(new Option(id, id
 ui.runGraph.addEventListener("click", guard(() => runGraph(true)));
 ui.source.addEventListener("change", guard(() => runGraph(false)));
 
+for (const g of GROUND_NAMES) ui.ground.add(new Option(g, g));
+ui.ground.addEventListener("change", guard(() => {
+  pause();
+  state.terrain.set(GROUNDS[ui.ground.value]());
+  settledOn();
+}));
+for (let i = 0; i < N * N; i++) ui.cell.add(new Option(idOf(i), idOf(i)));
+ui.cell.addEventListener("change", guard(() => {
+  pause();
+  state.terrain.set(state.terrain.cost, ui.cell.value);
+  settledOn();
+}));
+for (const b of BRUSHES) {
+  const button = document.createElement("button");
+  button.type = "button";
+  if (b === "from") button.textContent = "move start";
+  else {
+    const swatch = document.createElement("i");
+    swatch.style.background = shade(b);
+    button.append(swatch, String(b));
+  }
+  button.addEventListener("click", guard(() => setBrush(b)));
+  ui.brush.append(button);
+}
+setBrush(state.brush);
+ui.runGrid.addEventListener("click", guard(() => {
+  pause();
+  seek(0);
+  start();
+}));
+
 ui.first.addEventListener("click", guard(() => (pause(), seek(0))));
 ui.back.addEventListener("click", guard(() => (pause(), backward())));
 ui.step.addEventListener("click", guard(() => (pause(), forward())));
-ui.last.addEventListener("click", guard(() => (pause(), seek(state.player?.trace.steps.length ?? 0))));
+ui.last.addEventListener("click", guard(() => (pause(), seek(place()?.end ?? 0))));
 ui.play.addEventListener("click", guard(() => (state.playing ? pause() : start())));
 ui.scrub.addEventListener("input", guard(() => (pause(), seek(Number(ui.scrub.value)))));
 ui.speed.addEventListener("input", guard(syncDur));
 ui.gChanges.addEventListener("click", guard(() => setEvery(false)));
-ui.gEvery.addEventListener("click", guard(() => setEvery(true)));
+ui.gEvery.addEventListener("click", guard(() => (onGrid() ? setLevel("every") : setEvery(true))));
+ui.gBeats.addEventListener("click", guard(() => setLevel("beats")));
+ui.gCells.addEventListener("click", guard(() => setLevel("cells")));
 ui.link.addEventListener("click", () => void copyLink().catch(fail));
 reduced.addEventListener("change", guard(syncDur));
 

@@ -88,3 +88,15 @@ export function segments(text: string, marks: Mark[]): { text: string; cls: stri
       .join(" "),
   }));
 }
+
+// what a beat or a cell stop marks in place of one statement: where a cell is queued, and where it settles
+const PLAYS: [string, string][] = [["push(pq, { v: e.to, d })", "reach"], ["settled.add(top.v)", "settle"]];
+
+/** The two lines a wave is made of, in display offsets. */
+export function waveMarks(build: Build): Mark[] {
+  return PLAYS.map(([line, cls]) => {
+    const a = build.display.indexOf(line);
+    if (a < 0 || build.display.indexOf(line, a + 1) >= 0) throw new Error(`annotated: ${build.name} should say ${line} once`);
+    return { at: [a, a + line.length], cls };
+  });
+}

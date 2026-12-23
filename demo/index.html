@@ -28,6 +28,7 @@
           <option value="mergesort">merge sort</option>
           <option value="avl">avl insert</option>
           <option value="dijkstra">dijkstra</option>
+          <option value="terrain">dijkstra on terrain</option>
         </select>
       </label>
       <div id="seq-controls" class="controls">
@@ -55,6 +56,21 @@
         </label>
         <button id="run-graph" type="button" class="primary">run</button>
       </div>
+      <div id="grid-controls" class="controls" hidden>
+        <label class="field">
+          <span class="label">ground</span>
+          <select id="ground"><option value="" hidden>painted</option></select>
+        </label>
+        <div class="field">
+          <span class="label" id="brush-label">brush, cost to enter</span>
+          <div id="brush" class="toggle" role="group" aria-labelledby="brush-label"></div>
+        </div>
+        <label class="field">
+          <span class="label">from</span>
+          <select id="cell"></select>
+        </label>
+        <button id="run-grid" type="button" class="primary">run</button>
+      </div>
     </header>
 
     <p id="status" class="status" role="status" aria-live="polite"></p>
@@ -64,13 +80,19 @@
         <section class="stage frame" aria-label="stage">
           <h2 class="label">stage</h2>
           <svg id="stage" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="algorithm state"></svg>
+          <svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="terrain" hidden></svg>
+          <p id="map-key" class="key" hidden>
+            <span><i class="waiting"></i>in the queue, cost left to wait</span>
+            <span><i class="settled"></i>settled</span>
+            <span id="over"></span>
+          </p>
         </section>
         <section class="stack frame" aria-label="call stack">
           <h2 class="label">call stack</h2>
           <ol id="stack" class="frames"></ol>
         </section>
       </div>
-      <section class="code frame" aria-label="source">
+      <section id="source-panel" class="code frame" aria-label="source">
         <h2 class="label">source <span id="fname" class="dim"></span></h2>
         <div id="code" class="code-scroll" tabindex="0" role="group" aria-label="plain source"><pre class="gutter" id="gutter"></pre><pre class="src" id="src"></pre></div>
         <h2 class="label second">what draws it <span class="note">the same file, with its comments</span></h2>
@@ -94,6 +116,8 @@
         <input id="speed" type="range" min="1" max="20" value="4" aria-label="steps per second" />
       </label>
       <div class="toggle" role="group" aria-label="granularity">
+        <button id="g-beats" type="button" aria-pressed="true" title="one unit of cost at a time" hidden>beats</button>
+        <button id="g-cells" type="button" aria-pressed="false" title="one settled cell at a time" hidden>cells</button>
         <button id="g-changes" type="button" aria-pressed="true">changes</button>
         <button id="g-every" type="button" aria-pressed="false">every step</button>
       </div>

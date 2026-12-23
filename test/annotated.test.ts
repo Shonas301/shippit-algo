@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { drawnNames, notedMarks, notes, segments, toSource } from "../demo/annotated";
+import { drawnNames, notedMarks, notes, segments, toSource, waveMarks } from "../demo/annotated";
 import { TEACHING } from "../demo/graphs";
 import { codeMarks, scene } from "../demo/scene";
 import type { Step } from "../src/contract";
@@ -120,5 +120,20 @@ describe("sort captions", () => {
       "1 from the right goes to slot 0",
       "the right is used up: 2 goes to slot 1",
     ]);
+  });
+});
+
+describe("the two lines of a wave", () => {
+  it("are the edge's push and the settle in dijkstra.ts, once each", () => {
+    const build = transform("dijkstra", DIJKSTRA);
+    const marks = waveMarks(build);
+    expect(marks.map((m) => [m.cls, build.display.slice(...m.at)])).toEqual([
+      ["reach", "push(pq, { v: e.to, d })"],
+      ["settle", "settled.add(top.v)"],
+    ]);
+  });
+
+  it("throws on a file without them", () => {
+    expect(() => waveMarks(transform("avl", AVL))).toThrow(/avl should say/);
   });
 });
